@@ -6,8 +6,12 @@ node_modules/
 # Expo
 .expo/
 dist/
+dist-android/
 web-build/
 expo-env.d.ts
+
+# Local review artifacts
+.screenshots/
 
 # Native
 .kotlin/

@@ -1,25 +1,83 @@
 {
   "expo": {
-    "name": "intuition",
-    "slug": "intuition",
+    "name": "Next",
+    "slug": "next",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "scheme": "next",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.next.app",
+      "infoPlist": {
+        "UIViewControllerBasedStatusBarAppearance": true
+      }
     },
     "android": {
+      "package": "com.next.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#004BFD",
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/adaptive-icon.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "bundler": "metro",
+      "output": "single",
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-mark.png",
+          "imageWidth": 288,
+          "resizeMode": "contain",
+          "backgroundColor": "#0052FF",
+          "dark": {
+            "image": "./assets/splash-mark.png",
+            "backgroundColor": "#0052FF"
+          }
+        }
+      ],
+      [
+        "expo-status-bar",
+        {
+          "hidden": false,
+          "style": "light"
+        }
+      ],
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false,
+          "hidden": false,
+          "style": "light"
+        }
+      ],
+      "expo-secure-store",
+      "./plugins/withShortCmakeObjectPath",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/onest/static/Onest-Regular.ttf",
+            "./assets/fonts/onest/static/Onest-Medium.ttf",
+            "./assets/fonts/onest/static/Onest-SemiBold.ttf",
+            "./assets/fonts/onest/static/Onest-Bold.ttf",
+            "./assets/fonts/Rubik/static/Rubik-Regular.ttf",
+            "./assets/fonts/Rubik/static/Rubik-Medium.ttf",
+            "./assets/fonts/Rubik/static/Rubik-SemiBold.ttf",
+            "./assets/fonts/Rubik/static/Rubik-Bold.ttf"
+          ]
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
     }
   }
 }

@@ -1,0 +1,432 @@
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  BookmarkSolid,
+  ChatBubble,
+  Check,
+  Heart,
+  HeartSolid,
+  MoreHoriz,
+  MusicNote,
+  NavArrowRight,
+  Plus,
+  ShareIos,
+} from 'iconoir-react-native';
+import { useState } from 'react';
+import { Pressable, Share, StyleSheet, View } from 'react-native';
+
+import { useTabBarHeight } from '@/design/components/AppTabBar';
+import { AppText } from '@/design/components/AppText';
+import { Avatar } from '@/design/components/Avatar';
+import { palette } from '@/design/foundations/colors';
+import { Fonts } from '@/design/foundations/fonts';
+import type { Reel } from '@/features/reels/domain/reelsTypes';
+import { formatCompact } from '@/shared/utils/format';
+import { useToast } from '@/shared/providers/ToastProvider';
+
+type ReelCardProps = {
+  reel: Reel;
+  height: number;
+  onOpenComments: (reel: Reel) => void;
+};
+
+export function ReelCard({ reel, height, onOpenComments }: ReelCardProps) {
+  const router = useRouter();
+  const { showToast } = useToast();
+  const tabBarHeight = useTabBarHeight();
+  const [liked, setLiked] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [following, setFollowing] = useState(false);
+
+  const likeCount = reel.likes + (liked ? 1 : 0);
+
+  const openTrade = () => {
+    router.push({
+      pathname: '/(app)/market/[id]',
+      params: { id: reel.trade.marketId },
+    } as never);
+  };
+
+  const openCreatorProfile = () => {
+    router.push({
+      pathname: '/(app)/user/[handle]',
+      params: { handle: reel.author.handle },
+    } as never);
+  };
+
+  return (
+    <View style={[styles.card, { height }]}>
+      <Image
+        source={reel.image}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        transition={260}
+      />
+      <LinearGradient
+        colors={['rgba(0,0,0,0.64)', 'rgba(0,0,0,0.04)', 'rgba(0,0,0,0.10)', 'rgba(0,0,0,0.94)']}
+        locations={[0, 0.22, 0.48, 1]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      {/* Right action rail */}
+      <View style={[styles.rail, { bottom: tabBarHeight + 52 }]}>
+        <View style={styles.avatarWrap}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`View ${reel.author.name}'s profile`}
+            onPress={openCreatorProfile}
+          >
+            <Avatar source={reel.author.avatar} size={44} ring="white" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={following ? 'Following creator' : 'Follow creator'}
+            onPress={() => {
+              setFollowing((current) => !current);
+              showToast(following ? 'Creator unfollowed' : `Following @${reel.author.handle}`);
+            }}
+            style={[styles.followButton, following && styles.followingButton]}
+          >
+            {following ? (
+              <Check width={12} height={12} color={palette.white} strokeWidth={2.6} />
+            ) : (
+              <Plus width={13} height={13} color={palette.white} strokeWidth={2.6} />
+            )}
+          </Pressable>
+        </View>
+
+        <ReelAction
+          label={formatCompact(likeCount)}
+          accessibilityLabel="Like this reel"
+          onPress={() => setLiked((current) => !current)}
+        >
+          {liked ? (
+            <HeartSolid width={27} height={27} color={palette.red} fill={palette.red} />
+          ) : (
+            <Heart width={27} height={27} color={palette.white} strokeWidth={1.8} />
+          )}
+        </ReelAction>
+
+        <ReelAction
+          label={formatCompact(reel.comments)}
+          accessibilityLabel="Open comments"
+          onPress={() => onOpenComments(reel)}
+        >
+          <ChatBubble width={26} height={26} color={palette.white} strokeWidth={1.7} />
+        </ReelAction>
+
+        <ReelAction
+          label={formatCompact(reel.shares)}
+          accessibilityLabel="Share this reel"
+          onPress={() => {
+            void Share.share({
+              message: `${reel.author.name} on Next: ${reel.caption}\n\nCopy the trade on Next.`,
+            });
+          }}
+        >
+          <ShareIos width={26} height={26} color={palette.white} strokeWidth={1.7} />
+        </ReelAction>
+
+        <ReelAction
+          label={formatCompact(reel.saves + (saved ? 1 : 0))}
+          accessibilityLabel="Save this reel"
+          onPress={() => {
+            setSaved((current) => !current);
+            showToast(saved ? 'Removed from saved' : 'Saved to your reels');
+          }}
+        >
+          {saved ? (
+            <BookmarkSolid width={24} height={24} color={palette.primary} fill={palette.primary} />
+          ) : (
+            <Bookmark width={24} height={24} color={palette.white} strokeWidth={1.7} />
+          )}
+        </ReelAction>
+
+        <ReelAction
+          label=""
+          accessibilityLabel="More options"
+          onPress={() => showToast('More options')}
+        >
+          <MoreHoriz width={24} height={24} color={palette.white} strokeWidth={1.7} />
+        </ReelAction>
+      </View>
+
+      {/* Caption + trade overlay */}
+      <View style={[styles.content, { bottom: tabBarHeight + 24 }]}>
+        {reel.location ? (
+          <AppText variant="micro" style={styles.location}>
+            {reel.location}
+          </AppText>
+        ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Trade ${reel.trade.label}`}
+          onPress={openTrade}
+          style={({ pressed }) => [styles.tradeCard, pressed && styles.pressed]}
+        >
+          <View style={styles.tradeIcon}>
+            {reel.trade.side === 'YES' ? (
+              <ArrowUp width={18} height={18} color={palette.primary} strokeWidth={2.2} />
+            ) : (
+              <ArrowDown width={18} height={18} color={palette.primary} strokeWidth={2.2} />
+            )}
+          </View>
+          <View style={styles.tradeCopy}>
+            <AppText style={styles.tradeLabel} numberOfLines={1}>
+              {reel.trade.label}
+            </AppText>
+            <View style={styles.tradeMeta}>
+              <AppText style={[styles.sideText, { color: palette.primary }]}>
+                {reel.trade.side} {reel.trade.price}¢
+              </AppText>
+              <AppText
+                style={[
+                  styles.changeText,
+                  { color: reel.trade.change >= 0 ? palette.green : palette.red },
+                ]}
+              >
+                {reel.trade.change >= 0 ? '+' : ''}
+                {reel.trade.change}%
+              </AppText>
+            </View>
+          </View>
+          <NavArrowRight width={18} height={18} color={palette.textTertiary} strokeWidth={1.8} />
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`View ${reel.author.name}'s profile`}
+          onPress={openCreatorProfile}
+          style={styles.authorRow}
+        >
+          <Avatar source={reel.author.avatar} size={28} ring="primary" />
+          <AppText style={styles.authorName}>{reel.author.name}</AppText>
+          <AppText variant="caption" style={styles.followers}>
+            {reel.author.followers}
+          </AppText>
+        </Pressable>
+
+        <AppText style={styles.caption} numberOfLines={2}>
+          {reel.caption}
+        </AppText>
+
+        <View style={styles.tagRow}>
+          {reel.tags.map((tag) => (
+            <AppText key={tag} style={styles.tag}>
+              #{tag}
+            </AppText>
+          ))}
+        </View>
+
+        <View style={styles.audioRow}>
+          <MusicNote width={14} height={14} color={palette.white} strokeWidth={1.8} />
+          <View style={styles.audioTrack}>
+            <AppText variant="caption" style={styles.audioText} numberOfLines={1}>
+              {reel.audio}
+            </AppText>
+          </View>
+        </View>
+      </View>
+
+      <View style={[styles.soundButton, { bottom: tabBarHeight + 12 }]}>
+        <MusicNote width={18} height={18} color={palette.white} strokeWidth={1.8} />
+      </View>
+    </View>
+  );
+}
+
+function ReelAction({
+  children,
+  label,
+  accessibilityLabel,
+  onPress,
+}: {
+  children: React.ReactNode;
+  label: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+    >
+      {children}
+      {label ? <AppText style={styles.actionLabel}>{label}</AppText> : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    width: '100%',
+    backgroundColor: palette.black,
+    overflow: 'hidden',
+  },
+  rail: {
+    position: 'absolute',
+    right: 10,
+    width: 52,
+    alignItems: 'center',
+    gap: 18,
+    zIndex: 3,
+  },
+  avatarWrap: {
+    marginBottom: 2,
+  },
+  followButton: {
+    position: 'absolute',
+    bottom: -8,
+    alignSelf: 'center',
+    width: 21,
+    height: 21,
+    borderRadius: 11,
+    backgroundColor: palette.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: palette.black,
+  },
+  followingButton: {
+    backgroundColor: palette.offWhite,
+  },
+  action: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  actionPressed: {
+    opacity: 0.65,
+    transform: [{ scale: 0.92 }],
+  },
+  actionLabel: {
+    fontFamily: Fonts.medium,
+    fontSize: 11,
+    lineHeight: 14,
+    color: palette.white,
+    textShadowColor: 'rgba(0,0,0,0.4)',
+    textShadowRadius: 5,
+  },
+  content: {
+    position: 'absolute',
+    left: 16,
+    right: 72,
+    zIndex: 2,
+    gap: 9,
+  },
+  location: {
+    color: 'rgba(255,255,255,0.65)',
+  },
+  tradeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(12,12,14,0.82)',
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.18)',
+    padding: 10,
+    paddingRight: 12,
+  },
+  tradeIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: palette.primaryMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tradeCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  tradeLabel: {
+    fontFamily: Fonts.semibold,
+    fontSize: 12,
+    lineHeight: 15,
+    color: palette.white,
+  },
+  tradeMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sideText: {
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  changeText: {
+    fontFamily: Fonts.displayMedium,
+    fontSize: 10,
+    lineHeight: 13,
+  },
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  authorName: {
+    fontFamily: Fonts.semibold,
+    fontSize: 14,
+    lineHeight: 18,
+    color: palette.white,
+  },
+  followers: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11,
+  },
+  caption: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: 'rgba(255,255,255,0.92)',
+  },
+  tagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  tag: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: palette.primary,
+  },
+  audioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 1,
+  },
+  audioTrack: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  audioText: {
+    color: 'rgba(255,255,255,0.62)',
+  },
+  soundButton: {
+    position: 'absolute',
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.2)',
+    zIndex: 2,
+  },
+  pressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.985 }],
+  },
+});
