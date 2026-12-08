@@ -30,19 +30,19 @@ Next collapses discovery, conviction and execution into one vertical feed:
 
 ## Feature tour
 
-| Area | What it does | Status |
-| --- | --- | --- |
-| **Reels** | Full-screen vertical feed from the backend, with likes, saves, comments, threaded replies, search and a Friends subset | Live |
-| **Trade from a reel** | Every linked reel shows a trade card that deep-links into the market sheet | Live |
-| **Predict** | Jupiter Prediction markets: trending, search, categories, probability charts, multi-outcome cards, order sheet | Live |
-| **Wallet** | On-device Solana wallet, copy address, QR receive, Send, Swap, Positions/Tokens tabs, USDC + SOL balances | Live |
-| **History** | Filterable activity: predictions, payouts, rewards, transfers, grouped by date | Live |
-| **Create a reel** | Camera or library → caption + hashtags → optional market link → upload → backend transcode → publish | Live |
-| **Onboarding** | Intro slides with photo hero, first-run username claim with live availability check | Live |
-| **Profile** | Handle, avatar, followers/following, P&L and volume, video grid, edit profile with R2 avatar upload | Live |
-| **Leaderboard** | Jupiter trader leaderboards (24h/7d/30d), podium, rank card, copy-trader sheets | Live |
-| **Support** | Contact support and feature requests stored in the backend | Live |
-| **Automated copy-trading** | Mirror every fill of a trader automatically | Roadmap |
+| Area                       | What it does                                                                                                           | Status  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------- |
+| **Reels**                  | Full-screen vertical feed from the backend, with likes, saves, comments, threaded replies, search and a Friends subset | Live    |
+| **Trade from a reel**      | Every linked reel shows a trade card that deep-links into the market sheet                                             | Live    |
+| **Predict**                | Jupiter Prediction markets: trending, search, categories, probability charts, multi-outcome cards, order sheet         | Live    |
+| **Wallet**                 | On-device Solana wallet, copy address, QR receive, Send, Swap, Positions/Tokens tabs, USDC + SOL balances              | Live    |
+| **History**                | Filterable activity: predictions, payouts, rewards, transfers, grouped by date                                         | Live    |
+| **Create a reel**          | Camera or library → caption + hashtags → optional market link → upload → backend transcode → publish                   | Live    |
+| **Onboarding**             | Intro slides with photo hero, first-run username claim with live availability check                                    | Live    |
+| **Profile**                | Handle, avatar, followers/following, P&L and volume, video grid, edit profile with R2 avatar upload                    | Live    |
+| **Leaderboard**            | Jupiter trader leaderboards (24h/7d/30d), podium, rank card, copy-trader sheets                                        | Live    |
+| **Support**                | Contact support and feature requests stored in the backend                                                             | Live    |
+| **Automated copy-trading** | Mirror every fill of a trader automatically                                                                            | Roadmap |
 
 ## How a session works
 
@@ -81,30 +81,30 @@ Next collapses discovery, conviction and execution into one vertical feed:
 
 ## Stack
 
-| Layer | Choice |
-| --- | --- |
-| Mobile runtime | Expo SDK 58, React Native 0.88, TypeScript |
-| Navigation | Expo Router (`src/app`) |
-| UI | Custom black-first design system, electric blue `#0052FF`, Onest + Rubik |
-| Lists / motion | `@shopify/flash-list`, Reanimated 4, Worklets |
-| Storage | `react-native-mmkv` for cache/state, `expo-secure-store` for secrets |
-| Wallet | `@noble/curves`, `@noble/hashes`, `@scure/bip39`, `bs58` — all on-device |
-| Camera / media | `expo-camera`, `expo-image-picker`, `expo-video` |
-| Charts | `react-native-svg` |
-| Backend runtime | Bun (`Bun.serve`, Bun S3, `Bun.spawn`) |
-| Backend framework | Lightweight typed router in `src/http`, Zod validation |
-| Database | Postgres (production) or embedded PGlite (dev), Drizzle ORM |
-| Auth | Sign-In-With-Solana challenge/verify, JWT sessions |
-| Jobs / media | BullMQ + Redis (optional), ffmpeg/ffprobe transcode pipeline |
-| Storage | Cloudflare R2 (private raw bucket + public processed bucket) |
-| Markets | Jupiter Prediction Markets + Jupiter Swap |
+| Layer             | Choice                                                                   |
+| ----------------- | ------------------------------------------------------------------------ |
+| Mobile runtime    | Expo SDK 58, React Native 0.88, TypeScript                               |
+| Navigation        | Expo Router (`src/app`)                                                  |
+| UI                | Custom black-first design system, electric blue `#0052FF`, Onest + Rubik |
+| Lists / motion    | `@shopify/flash-list`, Reanimated 4, Worklets                            |
+| Storage           | `react-native-mmkv` for cache/state, `expo-secure-store` for secrets     |
+| Wallet            | `@noble/curves`, `@noble/hashes`, `@scure/bip39`, `bs58` — all on-device |
+| Camera / media    | `expo-camera`, `expo-image-picker`, `expo-video`                         |
+| Charts            | `react-native-svg`                                                       |
+| Backend runtime   | Bun (`Bun.serve`, Bun S3, `Bun.spawn`)                                   |
+| Backend framework | Lightweight typed router in `src/http`, Zod validation                   |
+| Database          | Postgres (production) or embedded PGlite (dev), Drizzle ORM              |
+| Auth              | Sign-In-With-Solana challenge/verify, JWT sessions                       |
+| Jobs / media      | BullMQ + Redis (optional), ffmpeg/ffprobe transcode pipeline             |
+| Storage           | Cloudflare R2 (private raw bucket + public processed bucket)             |
+| Markets           | Jupiter Prediction Markets + Jupiter Swap                                |
 
 ## Repositories
 
-| Repo | Description |
-| --- | --- |
-| [`Next-by-intuition`](https://github.com/clementcyberknight/Next-by-intuition) | This repository — the Expo mobile app |
-| [`next-backend`](https://github.com/clementcyberknight/next-backend) | Bun API, database schema/migrations, media pipeline |
+| Repo                                                                           | Description                                         |
+| ------------------------------------------------------------------------------ | --------------------------------------------------- |
+| [`Next-by-intuition`](https://github.com/clementcyberknight/Next-by-intuition) | This repository — the Expo mobile app               |
+| [`next-backend`](https://github.com/clementcyberknight/next-backend)           | Bun API, database schema/migrations, media pipeline |
 
 ---
 
@@ -112,10 +112,10 @@ Next collapses discovery, conviction and execution into one vertical feed:
 
 ### Prerequisites
 
-| Tool | Needed for |
-| --- | --- |
-| **Bun ≥ 1.3** | installs, scripts |
-| **Node ≥ 20** | Expo CLI / Metro tooling |
+| Tool                                  | Needed for                              |
+| ------------------------------------- | --------------------------------------- |
+| **Bun ≥ 1.3**                         | installs, scripts                       |
+| **Node ≥ 20**                         | Expo CLI / Metro tooling                |
 | **Android Studio** (or macOS + Xcode) | native dev build and emulator/simulator |
 
 > **Expo Go will not run this app.** MMKV, Nitro modules, SecureStore and Camera are native. Use a development build (`expo run:android` / `expo run:ios`).
@@ -158,26 +158,26 @@ The first time you open **Create**, Android asks for camera and microphone acces
 
 ### Troubleshooting
 
-| Symptom | Fix |
-| --- | --- |
+| Symptom                                       | Fix                                                                                                                                |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Camera screen never leaves "Record your take" | Rebuild the native app (`expo run:android`) after app config changes; the mic permission is added by the expo-camera config plugin |
-| `Cannot find native module` | You are on Expo Go or an old dev build — rebuild |
-| Wallet screens show 0 / errors | `EXPO_PUBLIC_TOKEN_INFO_API_URL` is missing or unreachable |
+| `Cannot find native module`                   | You are on Expo Go or an old dev build — rebuild                                                                                   |
+| Wallet screens show 0 / errors                | `EXPO_PUBLIC_TOKEN_INFO_API_URL` is missing or unreachable                                                                         |
 
 ---
 
 ## What is real vs demo
 
-| Real | Seeded / demo |
-| --- | --- |
-| Solana wallet generation, storage and signing | Bot profiles, reels and markets created by `seed:mock` |
-| Jupiter prediction orders, positions, fills and payouts | Some placeholder bios and handles |
-| Jupiter swaps and transfers | Demo leaderboard personas from the mock source |
-| USDC and SOL balances via the token-data service | |
-| SIWS authentication and JWT sessions | |
-| Profiles, follows, comments, likes | |
-| Reel upload → R2 → ffmpeg transcode → feed | |
-| Username availability + claim, avatar uploads, support tickets | |
+| Real                                                           | Seeded / demo                                          |
+| -------------------------------------------------------------- | ------------------------------------------------------ |
+| Solana wallet generation, storage and signing                  | Bot profiles, reels and markets created by `seed:mock` |
+| Jupiter prediction orders, positions, fills and payouts        | Some placeholder bios and handles                      |
+| Jupiter swaps and transfers                                    | Demo leaderboard personas from the mock source         |
+| USDC and SOL balances via the token-data service               |                                                        |
+| SIWS authentication and JWT sessions                           |                                                        |
+| Profiles, follows, comments, likes                             |                                                        |
+| Reel upload → R2 → ffmpeg transcode → feed                     |                                                        |
+| Username availability + claim, avatar uploads, support tickets |                                                        |
 
 Known gaps: automated copy-trading, push notifications, fiat on-ramp, market dispute/resolution tooling (markets are resolved by their creator only — there is no admin override), iOS App Store release, analytics.
 
@@ -248,8 +248,7 @@ bun run lint
 ## Team
 
 - **Clement Akhimien** — mobile, backend, product — [@clementcyberknight](https://github.com/clementcyberknight)
-
-Add teammates here before submitting.
+- **Google Neon** — contributor
 
 ## License
 
