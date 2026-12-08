@@ -10,6 +10,18 @@ Built for a hackathon with **Expo + React Native** on the client, **Bun + Postgr
 
 ---
 
+## Screenshots
+
+| Onboarding | Reels Feed | Predict Markets |
+| :---: | :---: | :---: |
+| <img src="./assets/screen/photo_2_2026-12-09_00-42-33.jpg" alt="Onboarding" width="240" /> | <img src="./assets/screen/photo_5_2026-12-09_00-42-33.jpg" alt="Reels Feed" width="240" /> | <img src="./assets/screen/photo_3_2026-12-09_00-42-33.jpg" alt="Predict Markets" width="240" /> |
+
+| Market Detail | Trade Sheet | Profile |
+| :---: | :---: | :---: |
+| <img src="./assets/screen/photo_6_2026-12-09_00-42-33.jpg" alt="Market Detail" width="240" /> | <img src="./assets/screen/photo_4_2026-12-09_00-42-33.jpg" alt="Trade Sheet" width="240" /> | <img src="./assets/screen/photo_1_2026-12-09_00-42-33.jpg" alt="Profile" width="240" /> |
+
+---
+
 ## The problem
 
 Prediction markets are one of the most interesting primitives in crypto, but they are still built like trading terminals:
