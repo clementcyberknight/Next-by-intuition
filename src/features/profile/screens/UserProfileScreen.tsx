@@ -231,6 +231,9 @@ export function UserProfileScreen() {
               </AppText>
               <AppText style={styles.statLabel}>Following</AppText>
             </Pressable>
+          </View>
+
+          <View style={[styles.statsRow, styles.statsRowSecondary]}>
             <View style={styles.statPair}>
               <AppText style={styles.statNumber}>
                 {formatUsd(volUsd, { compact: true })}
@@ -372,9 +375,13 @@ const styles = StyleSheet.create({
   },
   statsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 16,
     marginTop: 10,
+  },
+  statsRowSecondary: {
+    marginTop: 6,
   },
   statPair: {
     flexDirection: 'row',

@@ -1,4 +1,12 @@
-export type MarketCategory = 'Live' | 'Politics' | 'Crypto' | 'Sport' | 'Celebrity';
+export type MarketCategory =
+  | 'Live'
+  | 'Crypto'
+  | 'Politics'
+  | 'Sport'
+  | 'Esports'
+  | 'Economics'
+  | 'Tech'
+  | 'Culture';
 
 export type MarketGlyph = 'btc' | 'eth' | 'sol' | 'fed' | 'dem' | 'cs' | 'ai' | 'nba';
 
@@ -9,6 +17,7 @@ export type MarketOutcome = {
   noPrice?: number;
   volume?: number;
   imageUrl?: string | null;
+  clobTokenId?: string | null;
 };
 
 export type Market = {

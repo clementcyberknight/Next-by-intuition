@@ -47,18 +47,13 @@ export type JupiterExecuteResponse = {
 
 function mapCategory(raw: string): MarketCategory {
   const normalized = raw.toLowerCase();
-  if (normalized.includes('politic') || normalized.includes('econ') || normalized.includes('finance')) {
-    return 'Politics';
-  }
-  if (normalized.includes('crypto') || normalized.includes('defi')) {
-    return 'Crypto';
-  }
-  if (normalized.includes('sport') || normalized.includes('esport')) {
-    return 'Sport';
-  }
-  if (normalized.includes('culture') || normalized.includes('celeb') || normalized.includes('tech')) {
-    return 'Celebrity';
-  }
+  if (normalized.includes('esport')) return 'Esports';
+  if (normalized.includes('sport')) return 'Sport';
+  if (normalized.includes('politic')) return 'Politics';
+  if (normalized.includes('econ') || normalized.includes('finance')) return 'Economics';
+  if (normalized.includes('tech')) return 'Tech';
+  if (normalized.includes('crypto') || normalized.includes('defi')) return 'Crypto';
+  if (normalized.includes('culture') || normalized.includes('celeb')) return 'Culture';
   return 'Live';
 }
 
@@ -69,7 +64,9 @@ function mapGlyph(category: MarketCategory, title: string): MarketGlyph {
   if (lower.includes('solana') || lower.includes('sol')) return 'sol';
   if (lower.includes('fed') || lower.includes('rate')) return 'fed';
   if (category === 'Politics') return 'dem';
+  if (category === 'Economics') return 'fed';
   if (category === 'Sport') return 'nba';
+  if (category === 'Esports') return 'cs';
   if (category === 'Crypto') return 'btc';
   return 'ai';
 }
@@ -80,9 +77,13 @@ function mapAccent(category: MarketCategory): string {
       return palette.orange;
     case 'Politics':
       return palette.blue;
+    case 'Economics':
+      return palette.primary;
     case 'Sport':
+    case 'Esports':
       return palette.green;
-    case 'Celebrity':
+    case 'Tech':
+    case 'Culture':
       return palette.violet;
     default:
       return palette.primary;
@@ -103,18 +104,20 @@ export function mapJupiterEventToMarket(event: BackendJupiterEvent): Market | nu
 
   const category = mapCategory(event.category);
   const primary = markets[0];
+  const lowerTitle = event.title.toLowerCase();
+  const isUpDown = lowerTitle.includes('up or down');
 
   const outcomes =
     markets.length === 1
       ? [
           {
             id: primary.marketId,
-            label: 'Yes',
+            label: isUpDown ? 'Up' : 'Yes',
             price: Math.max(1, Math.min(99, Math.round((primary.buyYesPriceMicro ?? 500_000) / 10_000))),
           },
           {
             id: `${primary.marketId}:no`,
-            label: 'No',
+            label: isUpDown ? 'Down' : 'No',
             price: Math.max(1, Math.min(99, Math.round((primary.buyNoPriceMicro ?? 500_000) / 10_000))),
           },
         ]
@@ -128,6 +131,19 @@ export function mapJupiterEventToMarket(event: BackendJupiterEvent): Market | nu
   const leadPrice = outcomes[0]?.price ?? 50;
   const totalVol = markets.reduce((sum, m) => sum + (m.volume ?? 0), 0);
 
+  let frequency = 'Jupiter';
+  const windowMatch = event.title.match(/(\d{1,2}):(\d{2})(AM|PM)-(\d{1,2}):(\d{2})(AM|PM)/i);
+  if (windowMatch) {
+    const startMin = Number(windowMatch[1]) * 60 + Number(windowMatch[2]);
+    const endMin = Number(windowMatch[4]) * 60 + Number(windowMatch[5]);
+    const diff = endMin >= startMin ? endMin - startMin : endMin + 720 - startMin;
+    if (diff > 0 && diff <= 60) {
+      frequency = `${diff}m`;
+    }
+  } else if (isUpDown) {
+    frequency = 'Live';
+  }
+
   return {
     id: primary.marketId,
     eventId: event.eventId,
@@ -139,8 +155,8 @@ export function mapJupiterEventToMarket(event: BackendJupiterEvent): Market | nu
     volume: totalVol,
     traders: 0,
     closes: formatCloseLabel(event.closeTime),
-    live: true,
-    frequency: 'Jupiter',
+    live: isUpDown,
+    frequency,
     outcomes,
     sparkline: [leadPrice - 4, leadPrice - 2, leadPrice - 1, leadPrice + 1, leadPrice],
     change: 0,
@@ -311,6 +327,80 @@ export async function fetchBackendReelsFeed(
     });
 }
 
+function extractOutcomeImageUrl(raw: Record<string, unknown>): string | null {
+  const team =
+    typeof raw.team === 'object' && raw.team !== null
+      ? (raw.team as Record<string, unknown>)
+      : null;
+  if (typeof team?.imageUrl === 'string' && team.imageUrl.length > 0) {
+    return team.imageUrl;
+  }
+  if (typeof raw.imageUrl === 'string' && raw.imageUrl.length > 0) {
+    return raw.imageUrl;
+  }
+  const meta =
+    typeof raw.metadata === 'object' && raw.metadata !== null
+      ? (raw.metadata as Record<string, unknown>)
+      : null;
+  if (typeof meta?.imageUrl === 'string' && meta.imageUrl.length > 0) {
+    return meta.imageUrl;
+  }
+  return null;
+}
+
+function extractYesClobTokenId(raw: Record<string, unknown>): string | null {
+  if (Array.isArray(raw.clobTokenIds) && typeof raw.clobTokenIds[0] === 'string' && raw.clobTokenIds[0].length > 0) {
+    return raw.clobTokenIds[0];
+  }
+  return null;
+}
+
+export type ChartTimeframe = '1H' | '6H' | '1D' | '1W' | '1M' | 'MAX';
+
+export type PriceHistoryPoint = {
+  t: number;
+  pct: number;
+};
+
+const TIMEFRAME_PARAMS: Record<ChartTimeframe, { interval: string; fidelity: number }> = {
+  '1H': { interval: '1h', fidelity: 1 },
+  '6H': { interval: '6h', fidelity: 5 },
+  '1D': { interval: '1d', fidelity: 15 },
+  '1W': { interval: '1w', fidelity: 60 },
+  '1M': { interval: '1m', fidelity: 360 },
+  MAX: { interval: 'max', fidelity: 720 },
+};
+
+/**
+ * Fetches real historical YES probability points for a Jupiter prediction market
+ * using its underlying `clobTokenIds[0]` via Polymarket CLOB prices-history.
+ */
+export async function fetchOutcomePriceHistory(
+  clobTokenId: string,
+  timeframe: ChartTimeframe,
+): Promise<PriceHistoryPoint[]> {
+  const { interval, fidelity } = TIMEFRAME_PARAMS[timeframe];
+  const url = `https://clob.polymarket.com/prices-history?market=${encodeURIComponent(clobTokenId)}&interval=${interval}&fidelity=${fidelity}`;
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { history?: { t?: number; p?: number }[] };
+  const raw = Array.isArray(data.history) ? data.history : [];
+  const valid: PriceHistoryPoint[] = [];
+  for (const pt of raw) {
+    if (typeof pt.t === 'number' && typeof pt.p === 'number' && Number.isFinite(pt.p)) {
+      valid.push({ t: pt.t, pct: Math.max(0, Math.min(100, pt.p * 100)) });
+    }
+  }
+  if (valid.length <= 48) return valid;
+  // Downsample evenly to 48 points while preserving exact first & last timestamps.
+  const sampled: PriceHistoryPoint[] = [];
+  const step = (valid.length - 1) / 47;
+  for (let i = 0; i < 48; i += 1) {
+    sampled.push(valid[Math.round(i * step)]);
+  }
+  return sampled;
+}
+
 export async function fetchJupiterMarketById(marketId: string): Promise<Market> {
   const raw = await apiRequest<Record<string, unknown>>(
     `/jupiter/prediction/markets/${encodeURIComponent(marketId)}`,
@@ -377,8 +467,8 @@ export async function fetchJupiterMarketById(marketId: string): Promise<Market> 
             price: Math.max(0.1, Math.min(99.9, Math.round(mYes / 1_000) / 10)),
             noPrice: Math.max(0.1, Math.min(99.9, Math.round(mNo / 1_000) / 10)),
             volume: Number(p.volume ?? 0),
-            imageUrl:
-              typeof m.imageUrl === 'string' && m.imageUrl.length > 0 ? m.imageUrl : null,
+            imageUrl: extractOutcomeImageUrl(m),
+            clobTokenId: extractYesClobTokenId(m),
           };
         })
       : [
@@ -388,8 +478,8 @@ export async function fetchJupiterMarketById(marketId: string): Promise<Market> 
             price: yesCents,
             noPrice: noCents,
             volume: Number.isFinite(volume) ? volume : 0,
-            imageUrl:
-              typeof raw.imageUrl === 'string' && raw.imageUrl.length > 0 ? raw.imageUrl : null,
+            imageUrl: extractOutcomeImageUrl(raw),
+            clobTokenId: extractYesClobTokenId(raw),
           },
         ];
 

@@ -26,7 +26,11 @@ const BOTTOM_PAD = 14;
 const GRID_STEPS = 7;
 
 function formatPriceAxis(value: number): string {
-  return `$${Math.round(value).toLocaleString('en-US')}`;
+  if (!Number.isFinite(value)) return '$0';
+  if (value >= 1000) return `$${Math.round(value).toLocaleString('en-US')}`;
+  if (value >= 10) return `$${value.toFixed(2)}`;
+  if (value >= 1) return `$${value.toFixed(3)}`;
+  return `$${value.toFixed(4)}`;
 }
 
 export function LivePriceChart({
@@ -56,7 +60,9 @@ export function LivePriceChart({
     const values = [...safePoints.map((p) => p.price), targetPrice];
     const rawMin = Math.min(...values);
     const rawMax = Math.max(...values);
-    const pad = Math.max((rawMax - rawMin) * 0.16, 1);
+    const span = rawMax - rawMin;
+    const minPad = Math.max(Math.abs(rawMax) * 0.0005, 0.0001);
+    const pad = Math.max(span * 0.18, minPad);
     const min = rawMin - pad;
     const max = rawMax + pad;
     const range = max - min || 1;
@@ -141,7 +147,7 @@ export function LivePriceChart({
       {/* Top-left live/scrub readout matching screenshot 1 */}
       <View style={styles.readoutRow}>
         <AppText style={styles.readoutPrice}>
-          ${activePoint.price.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+          {formatPriceAxis(activePoint.price)}
         </AppText>
         <AppText style={styles.readoutDot}>·</AppText>
         <AppText style={styles.readoutTime}>{activePoint.timeLabel}</AppText>

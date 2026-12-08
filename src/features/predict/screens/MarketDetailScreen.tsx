@@ -36,7 +36,11 @@ import {
 } from '@/features/predict/components/MultiOutcomeChart';
 import { TradeSheet } from '@/features/predict/components/TradeSheet';
 import type { Market, MarketOutcome } from '@/features/predict/domain/types';
-import { fetchJupiterMarketById } from '@/services/api/jupiterApi';
+import {
+  fetchJupiterMarketById,
+  fetchOutcomePriceHistory,
+  type PriceHistoryPoint,
+} from '@/services/api/jupiterApi';
 import { fetchTokenSpotPrices } from '@/services/api/tokenInfoApi';
 import { formatCompact } from '@/shared/utils/format';
 
@@ -45,9 +49,25 @@ type Timeframe = (typeof TIMEFRAMES)[number];
 
 const SERIES_COLORS = [palette.primary, palette.red, palette.green] as const;
 
-// Wrapped BTC / SOL mints for live price feed on Forecast / Up-or-Down markets
-const WBTC_MINT = '3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh';
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
+// Verified Jupiter token mints for live 5m/15m Up-or-Down crypto markets
+const LIVE_TOKEN_MINTS = {
+  btc: '3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh',
+  eth: '7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs',
+  sol: 'So11111111111111111111111111111111111111112',
+  xrp: '6UpQcMAb5xMzxc7ZfPaVMgx3KqsvKZdT5U718BzD5We2',
+  bnb: '9gP2kCy3wA1ctvYWQk75guqXuHfrEomqydHLtcTCqiLa',
+  doge: 'DoGEV7LASBkQbibMc5k5vKnTZoMg423GpJ5QtJEGfm7R',
+} as const;
+
+function resolveLiveMint(title: string): string {
+  const lower = title.toLowerCase();
+  if (lower.includes('ethereum') || /\beth\b/.test(lower)) return LIVE_TOKEN_MINTS.eth;
+  if (lower.includes('solana') || /\bsol\b/.test(lower)) return LIVE_TOKEN_MINTS.sol;
+  if (lower.includes('xrp')) return LIVE_TOKEN_MINTS.xrp;
+  if (lower.includes('bnb')) return LIVE_TOKEN_MINTS.bnb;
+  if (lower.includes('doge')) return LIVE_TOKEN_MINTS.doge;
+  return LIVE_TOKEN_MINTS.btc;
+}
 
 function isLivePriceMarket(market: Market): boolean {
   const lower = market.title.toLowerCase();
@@ -90,7 +110,8 @@ function buildTimeSlots(baseMs: number): string[] {
 }
 
 function splitUsdParts(value: number): { whole: string; cents: string } {
-  const fixed = value.toFixed(2);
+  const decimals = value >= 10 ? 2 : 4;
+  const fixed = value.toFixed(decimals);
   const [intPart, decPart] = fixed.split('.');
   return {
     whole: `$${Number(intPart).toLocaleString('en-US')}`,
@@ -159,13 +180,43 @@ export function MarketDetailScreen() {
   const [selectedSide, setSelectedSide] = useState<'YES' | 'NO'>(initialSide);
   const [tradeVisible, setTradeVisible] = useState(false);
 
+  // Real historical price series per outcome for the selected timeframe
+  const [historyByOutcome, setHistoryByOutcome] = useState<Record<string, PriceHistoryPoint[]>>({});
+
   const market = marketState.market;
   const isLiveMode = market ? isLivePriceMarket(market) : false;
+
+  useEffect(() => {
+    if (!market || isLiveMode) return;
+    const topOutcomes = market.outcomes.slice(0, 3);
+    let active = true;
+
+    Promise.allSettled(
+      topOutcomes.map(async (outcome) => {
+        if (!outcome.clobTokenId) return { id: outcome.id, points: [] as PriceHistoryPoint[] };
+        const points = await fetchOutcomePriceHistory(outcome.clobTokenId, timeframe);
+        return { id: outcome.id, points };
+      }),
+    ).then((results) => {
+      if (!active) return;
+      const next: Record<string, PriceHistoryPoint[]> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled') {
+          next[r.value.id] = r.value.points;
+        }
+      }
+      setHistoryByOutcome(next);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [isLiveMode, market, timeframe]);
 
   // Live 1s countdown & spot price polling for Live Up/Down markets
   useEffect(() => {
     if (!isLiveMode || !market) return;
-    const mint = market.title.toLowerCase().includes('sol') ? SOL_MINT : WBTC_MINT;
+    const mint = resolveLiveMint(market.title);
     let active = true;
 
     const tick = setInterval(() => {
@@ -215,15 +266,11 @@ export function MarketDetailScreen() {
   const multiSeries = useMemo<OutcomeSeries[]>(() => {
     if (!market) return [];
     return market.outcomes.slice(0, 3).map((outcome, idx) => {
-      const base = outcome.price;
-      const pts = [
-        Math.max(0.5, base * 1.12),
-        Math.max(0.5, base * 0.94),
-        Math.max(0.5, base * 1.05),
-        Math.max(0.5, base * 0.98),
-        Math.max(0.5, base * 1.02),
-        base,
-      ];
+      const history = historyByOutcome[outcome.id];
+      const pts =
+        history && history.length >= 2
+          ? history.map((h) => h.pct)
+          : [outcome.price, outcome.price];
       return {
         id: outcome.id,
         label: outcome.label,
@@ -232,15 +279,35 @@ export function MarketDetailScreen() {
         points: pts,
       };
     });
-  }, [market]);
+  }, [historyByOutcome, market]);
 
   const xDateLabels = useMemo(() => {
+    const firstId = market?.outcomes[0]?.id;
+    const sample = firstId ? historyByOutcome[firstId] : undefined;
+    if (sample && sample.length >= 4) {
+      const formatTs = (sec: number) => {
+        const d = new Date(sec * 1000);
+        if (timeframe === '1H' || timeframe === '6H' || timeframe === '1D') {
+          return d.toLocaleTimeString('en-US', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          });
+        }
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      };
+      const indices = [0, 0.25, 0.5, 0.75].map((p) =>
+        Math.min(sample.length - 1, Math.floor((sample.length - 1) * p)),
+      );
+      return [...indices.map((i) => formatTs(sample[i].t)), 'Now'];
+    }
     if (timeframe === '1H') return ['60m', '45m', '30m', '15m', 'Now'];
     if (timeframe === '6H') return ['6h', '4h', '3h', '1h', 'Now'];
-    if (timeframe === '1D') return ['00:00', '06:00', '12:00', '18:00', 'Now'];
-    if (timeframe === '1W') return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Now'];
-    return ['Nov 8', 'Nov 15', 'Nov 22', 'Nov 29', 'Dec 6', 'Now'];
-  }, [timeframe]);
+    if (timeframe === '1D') return ['24h', '18h', '12h', '6h', 'Now'];
+    if (timeframe === '1W') return ['7d', '5d', '3d', '1d', 'Now'];
+    if (timeframe === '1M') return ['30d', '22d', '15d', '7d', 'Now'];
+    return ['Start', 'Now'];
+  }, [historyByOutcome, market, timeframe]);
 
   if (marketState.loading || !market) {
     return (
@@ -287,9 +354,12 @@ export function MarketDetailScreen() {
   }
 
   const primaryOutcome = market.outcomes[0];
+  const secondaryOutcome = market.outcomes.length >= 2 ? market.outcomes[1] : undefined;
   const activeOutcome = selectedOutcome ?? primaryOutcome;
   const upCents = primaryOutcome?.price ?? 50;
-  const downCents = primaryOutcome?.noPrice ?? Math.max(0.1, 100 - upCents);
+  const downCents = secondaryOutcome
+    ? secondaryOutcome.price
+    : (primaryOutcome?.noPrice ?? Math.max(0.1, 100 - upCents));
 
   // ── 1. LIVE BITCOIN-STYLE MARKET UX (Screenshots 1 & 3) ─────────────
   if (isLiveMode) {
@@ -450,7 +520,11 @@ export function MarketDetailScreen() {
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            onPress={() => openTrade(primaryOutcome, 'NO')}
+            onPress={() =>
+              secondaryOutcome
+                ? openTrade(secondaryOutcome, 'YES')
+                : openTrade(primaryOutcome, 'NO')
+            }
             style={[styles.dualPill, styles.downPill]}
           >
             <AppText style={[styles.dualPillText, { color: palette.red }]}>
@@ -571,22 +645,25 @@ export function MarketDetailScreen() {
               const yesPrice = outcome.price;
               const noPrice = outcome.noPrice ?? Math.max(0.1, Math.round((100 - yesPrice) * 10) / 10);
               const vol = outcome.volume ?? market.volume;
-              const outcomeThumb = outcome.imageUrl ?? market.imageUrl;
+              const outcomeThumb =
+                outcome.imageUrl && outcome.imageUrl !== market.imageUrl
+                  ? outcome.imageUrl
+                  : market.outcomes.length === 1
+                    ? market.imageUrl
+                    : null;
               return (
                 <View key={outcome.id} style={styles.outcomeCard}>
                   <View style={styles.outcomeTop}>
-                    <View style={styles.outcomeThumb}>
-                      {outcomeThumb ? (
+                    {outcomeThumb ? (
+                      <View style={styles.outcomeThumb}>
                         <Image
                           source={{ uri: outcomeThumb }}
                           style={StyleSheet.absoluteFill}
                           contentFit="cover"
                           transition={200}
                         />
-                      ) : (
-                        <MarketGlyph glyph={market.glyph} accent={palette.primary} size={40} />
-                      )}
-                    </View>
+                      </View>
+                    ) : null}
 
                     <View style={styles.outcomeMeta}>
                       <AppText style={styles.outcomeTitle} numberOfLines={2}>

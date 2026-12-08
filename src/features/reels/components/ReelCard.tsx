@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
@@ -17,8 +18,16 @@ import {
   Plus,
   ShareIos,
 } from 'iconoir-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Share, StyleSheet, View } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { useTabBarHeight } from '@/design/components/AppTabBar';
 import { AppText } from '@/design/components/AppText';
@@ -27,6 +36,7 @@ import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
 import {
+  isReelLikedLocal,
   isReelSaved,
   setReelLikedLocal,
   toggleReelSaved,
@@ -59,11 +69,31 @@ export function ReelCard({
   const { address } = useWallet();
   const tabBarHeight = useTabBarHeight();
 
-  const [liked, setLiked] = useState(Boolean(reel.liked));
+  const [prevReelId, setPrevReelId] = useState(reel.id);
+  const [liked, setLiked] = useState(() => Boolean(reel.liked) || isReelLikedLocal(reel.id));
   const [likeCount, setLikeCount] = useState(reel.likes);
   const [saved, setSaved] = useState(() => isReelSaved(reel.id));
   const [following, setFollowing] = useState(Boolean(reel.following));
   const [userPaused, setUserPaused] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+
+  // FlashList recycles ReelCard instances across swipes — reset per-reel state
+  // synchronously whenever the bound reel changes so likes/saves/follows never leak.
+  if (prevReelId !== reel.id) {
+    setPrevReelId(reel.id);
+    setLiked(Boolean(reel.liked) || isReelLikedLocal(reel.id));
+    setLikeCount(reel.likes);
+    setSaved(isReelSaved(reel.id));
+    setFollowing(Boolean(reel.following));
+    setUserPaused(false);
+    setCaptionExpanded(false);
+  }
+
+  const MAX_COLLAPSED_CAPTION_CHARS = 85;
+  const MAX_COLLAPSED_TAGS = 3;
+  const hasLongContent =
+    reel.caption.length > MAX_COLLAPSED_CAPTION_CHARS || reel.tags.length > MAX_COLLAPSED_TAGS;
+  const visibleTags = captionExpanded ? reel.tags : reel.tags.slice(0, MAX_COLLAPSED_TAGS);
 
   const videoSource = useMemo(
     () => (reel.videoUrl ? { uri: reel.videoUrl, useCaching: true } : null),
@@ -82,6 +112,36 @@ export function ReelCard({
       player.pause();
     }
   }, [isActive, player, reel.videoUrl, userPaused]);
+
+  const lastTapRef = useRef(0);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartScale = useSharedValue(0);
+  const heartOpacity = useSharedValue(0);
+
+  const heartBurstStyle = useAnimatedStyle(() => ({
+    opacity: heartOpacity.value,
+    transform: [{ scale: heartScale.value }],
+  }));
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    };
+  }, []);
+
+  const triggerHeartBurst = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    heartScale.set(0.4);
+    heartOpacity.set(1);
+    heartScale.set(
+      withSequence(
+        withSpring(1.15, { damping: 10, stiffness: 260 }),
+        withTiming(1, { duration: 120 }),
+        withDelay(280, withTiming(1.35, { duration: 200 })),
+      ),
+    );
+    heartOpacity.set(withDelay(400, withTiming(0, { duration: 220 })));
+  }, [heartOpacity, heartScale]);
 
   const handleTogglePlay = useCallback(() => {
     if (!reel.videoUrl) return;
@@ -116,6 +176,49 @@ export function ReelCard({
         showToast(err instanceof Error ? err.message : 'Could not update like');
       });
   }, [address, likeCount, liked, reel, showToast]);
+
+  // Double-tap always likes (never unlikes) + plays heart burst animation
+  const handleDoubleTapLike = useCallback(() => {
+    triggerHeartBurst();
+    if (liked) return;
+    const prevCount = likeCount;
+    setLiked(true);
+    setLikeCount(prevCount + 1);
+    setReelLikedLocal(reel, true);
+
+    likeVideoApi(reel.id, address)
+      .then((res) => {
+        setLiked(res.liked);
+        setLikeCount(res.likeCount);
+        setReelLikedLocal(reel, res.liked);
+      })
+      .catch((err: unknown) => {
+        console.error('[reel] Double-tap like failed, rolling back:', err);
+        setLiked(false);
+        setLikeCount(prevCount);
+        setReelLikedLocal(reel, false);
+        showToast(err instanceof Error ? err.message : 'Could not update like');
+      });
+  }, [address, likeCount, liked, reel, showToast, triggerHeartBurst]);
+
+  const handleVideoPress = useCallback(() => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 260) {
+      lastTapRef.current = 0;
+      if (tapTimerRef.current) {
+        clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      handleDoubleTapLike();
+      return;
+    }
+    lastTapRef.current = now;
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    tapTimerRef.current = setTimeout(() => {
+      tapTimerRef.current = null;
+      handleTogglePlay();
+    }, 260);
+  }, [handleDoubleTapLike, handleTogglePlay]);
 
   // Optimistic Follow / Unfollow with automatic rollback on failure
   const handleToggleFollow = useCallback(() => {
@@ -158,7 +261,7 @@ export function ReelCard({
 
   return (
     <View style={[styles.card, { height }]}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={handleTogglePlay}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={handleVideoPress}>
         <Image
           source={reel.image}
           style={StyleSheet.absoluteFill}
@@ -174,6 +277,11 @@ export function ReelCard({
           />
         ) : null}
       </Pressable>
+      <View style={styles.heartBurstWrap} pointerEvents="none">
+        <Animated.View style={heartBurstStyle}>
+          <HeartSolid width={92} height={92} color={palette.red} fill={palette.red} />
+        </Animated.View>
+      </View>
       <LinearGradient
         colors={['rgba(0,0,0,0.64)', 'rgba(0,0,0,0.04)', 'rgba(0,0,0,0.10)', 'rgba(0,0,0,0.94)']}
         locations={[0, 0.22, 0.48, 1]}
@@ -318,17 +426,41 @@ export function ReelCard({
           </AppText>
         </Pressable>
 
-        <AppText style={styles.caption} numberOfLines={2}>
-          {reel.caption}
-        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={captionExpanded ? 'Show less' : 'Show more'}
+          disabled={!hasLongContent}
+          onPress={() => setCaptionExpanded((prev) => !prev)}
+          style={styles.captionWrap}
+        >
+          <AppText
+            style={styles.caption}
+            numberOfLines={captionExpanded ? undefined : 2}
+          >
+            {reel.caption}
+          </AppText>
 
-        <View style={styles.tagRow}>
-          {reel.tags.map((tag) => (
-            <AppText key={tag} style={styles.tag}>
-              #{tag}
+          {visibleTags.length > 0 ? (
+            <View style={styles.tagRow}>
+              {visibleTags.map((tag) => (
+                <AppText key={tag} style={styles.tag}>
+                  #{tag}
+                </AppText>
+              ))}
+              {!captionExpanded && reel.tags.length > MAX_COLLAPSED_TAGS ? (
+                <AppText style={styles.seeMoreText}>
+                  +{reel.tags.length - MAX_COLLAPSED_TAGS} more
+                </AppText>
+              ) : null}
+            </View>
+          ) : null}
+
+          {hasLongContent ? (
+            <AppText style={styles.seeMoreLink}>
+              {captionExpanded ? 'See less' : 'See more'}
             </AppText>
-          ))}
-        </View>
+          ) : null}
+        </Pressable>
 
         <View style={styles.audioRow}>
           <MusicNote width={14} height={14} color={palette.white} strokeWidth={1.8} />
@@ -376,6 +508,16 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: palette.black,
     overflow: 'hidden',
+  },
+  heartBurstWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 3,
   },
   rail: {
     position: 'absolute',
@@ -489,6 +631,9 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.55)',
     fontSize: 11,
   },
+  captionWrap: {
+    gap: 4,
+  },
   caption: {
     fontFamily: Fonts.regular,
     fontSize: 13,
@@ -499,6 +644,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 7,
+  },
+  seeMoreText: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: 'rgba(255,255,255,0.6)',
+  },
+  seeMoreLink: {
+    fontFamily: Fonts.semibold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: 'rgba(255,255,255,0.78)',
+    marginTop: 1,
   },
   tag: {
     fontFamily: Fonts.medium,

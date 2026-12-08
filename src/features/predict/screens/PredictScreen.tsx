@@ -26,6 +26,7 @@ import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
 
 type MarketsState = {
   items: Market[];
+  liveItems: Market[];
   loading: boolean;
   error: string | null;
 };
@@ -34,12 +35,113 @@ const keyExtractor = (item: Market) => item.id;
 const renderMarketItem = ({ item }: { item: Market }) => <MarketCard market={item} />;
 const ItemSeparator = () => <View style={styles.separator} />;
 
+function dedupeMarkets(lists: Market[][]): Market[] {
+  const seen = new Set<string>();
+  const out: Market[] = [];
+  for (const list of lists) {
+    for (const m of list) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+function fetchCategoryMarkets(category: MarketCategory): Promise<{ items: Market[]; liveItems: Market[] }> {
+  const requests = (() => {
+    switch (category) {
+      case 'Live':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'crypto', filter: 'live', limit: 15 }),
+          fetchJupiterMarkets({ filter: 'live', limit: 15 }),
+          fetchJupiterMarkets({ filter: 'trending', limit: 30 }),
+        ]);
+      case 'Crypto':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'crypto', filter: 'live', limit: 15 }),
+          fetchJupiterMarkets({ category: 'crypto', limit: 30 }),
+        ]);
+      case 'Politics':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'politics', limit: 30 }),
+        ]);
+      case 'Sport':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'sports', filter: 'live', limit: 15 }),
+          fetchJupiterMarkets({ category: 'sports', limit: 30 }),
+        ]);
+      case 'Esports':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'esports', filter: 'live', limit: 15 }),
+          fetchJupiterMarkets({ category: 'esports', limit: 30 }),
+        ]);
+      case 'Economics':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'economics', limit: 20 }),
+          fetchJupiterMarkets({ category: 'finance', limit: 20 }),
+        ]);
+      case 'Tech':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'tech', limit: 30 }),
+        ]);
+      case 'Culture':
+        return Promise.allSettled([
+          fetchJupiterMarkets({ category: 'culture', limit: 30 }),
+        ]);
+    }
+  })();
+
+  return requests.then((results) => {
+    const fulfilled = results
+      .filter((r): r is PromiseFulfilledResult<Market[]> => r.status === 'fulfilled')
+      .map((r) => r.value);
+
+    if (fulfilled.length === 0) {
+      const firstErr = results.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      throw firstErr?.reason instanceof Error
+        ? firstErr.reason
+        : new Error('Unable to load Jupiter prediction markets.');
+    }
+
+    const livePool =
+      category === 'Live'
+        ? dedupeMarkets([fulfilled[0] ?? [], fulfilled[1] ?? []])
+        : category === 'Crypto' || category === 'Sport' || category === 'Esports'
+          ? (fulfilled[0] ?? [])
+          : [];
+
+    const sortedLive = [...livePool].sort((a, b) => {
+      const aRank = a.frequency === '5m' ? 0 : a.frequency === '15m' ? 1 : 2;
+      const bRank = b.frequency === '5m' ? 0 : b.frequency === '15m' ? 1 : 2;
+      return aRank - bRank;
+    });
+
+    const liveIds = new Set(sortedLive.map((m) => m.id));
+    const normalPool =
+      category === 'Live'
+        ? (fulfilled[2] ?? [])
+        : category === 'Crypto' || category === 'Sport' || category === 'Esports'
+          ? (fulfilled[1] ?? [])
+          : dedupeMarkets(fulfilled);
+    const normalItems = normalPool.filter((m) => !liveIds.has(m.id));
+
+    return {
+      items: normalItems.length > 0 ? normalItems : dedupeMarkets(fulfilled),
+      liveItems: sortedLive,
+    };
+  });
+}
+
 export function PredictScreen() {
   const [category, setCategory] = useState<MarketCategory>('Live');
   const [searchQuery, setSearchQuery] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
   const [state, setState] = useState<MarketsState>({
     items: [],
+    liveItems: [],
     loading: true,
     error: null,
   });
@@ -48,21 +150,43 @@ export function PredictScreen() {
     let active = true;
     const trimmed = searchQuery.trim();
     const timer = setTimeout(() => {
-      const loader = trimmed
-        ? searchJupiterMarkets(trimmed)
-        : fetchJupiterMarkets({ filter: 'trending', limit: 25 });
+      if (trimmed) {
+        searchJupiterMarkets(trimmed)
+          .then((fetched) => {
+            if (!active) return;
+            setState((prev) => ({
+              items: fetched,
+              liveItems: prev.liveItems,
+              loading: false,
+              error: null,
+            }));
+          })
+          .catch((err: unknown) => {
+            const message =
+              err instanceof Error ? err.message : 'Unable to load Jupiter prediction markets.';
+            console.error('[predict] Failed to search Jupiter markets:', err);
+            if (!active) return;
+            setState((prev) => ({ ...prev, loading: false, error: message }));
+          });
+        return;
+      }
 
-      loader
-        .then((fetched) => {
+      fetchCategoryMarkets(category)
+        .then(({ items, liveItems }) => {
           if (!active) return;
-          setState({ items: fetched, loading: false, error: null });
+          setState({
+            items,
+            liveItems,
+            loading: false,
+            error: null,
+          });
         })
         .catch((err: unknown) => {
           const message =
             err instanceof Error ? err.message : 'Unable to load Jupiter prediction markets.';
           console.error('[predict] Failed to load Jupiter markets:', err);
           if (!active) return;
-          setState((prev) => ({ items: prev.items, loading: false, error: message }));
+          setState((prev) => ({ ...prev, loading: false, error: message }));
         });
     }, trimmed ? 300 : 0);
 
@@ -70,7 +194,7 @@ export function PredictScreen() {
       active = false;
       clearTimeout(timer);
     };
-  }, [reloadTick, searchQuery]);
+  }, [category, reloadTick, searchQuery]);
 
   const loadMarkets = useCallback(async () => {
     setReloadTick((t) => t + 1);
@@ -82,12 +206,12 @@ export function PredictScreen() {
     setCategory('Live');
   }, []);
 
-  const featured = useMemo(() => state.items.slice(0, 5), [state.items]);
+  const featured = useMemo(
+    () => state.liveItems.slice(0, 12),
+    [state.liveItems],
+  );
 
-  const markets = useMemo(() => {
-    if (category === 'Live') return state.items;
-    return state.items.filter((market) => market.category === category);
-  }, [category, state.items]);
+  const markets = state.items;
 
   const header = useMemo(
     () => (

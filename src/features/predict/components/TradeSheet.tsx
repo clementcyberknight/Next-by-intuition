@@ -34,6 +34,12 @@ type TradeSheetProps = {
 
 const QUICK_AMOUNTS = [20, 50, 100, 250] as const;
 
+function formatAmountWithCommas(raw: string): string {
+  const [intPart, decPart] = raw.split('.');
+  const formattedInt = (intPart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return decPart !== undefined ? `${formattedInt}.${decPart}` : formattedInt;
+}
+
 export function TradeSheet({
   visible,
   market,
@@ -59,7 +65,13 @@ export function TradeSheet({
   const toWin = amount > 0 && effectivePrice > 0 ? amount / (effectivePrice / 100) : 0;
   const availableBalance = usdcBalance;
 
-  const sidePrefix = isUpDown ? (isNo ? 'Down' : 'Up') : isNo ? 'No' : 'Yes';
+  const sidePrefix = isUpDown
+    ? isNo || outcome.label.toLowerCase() === 'down'
+      ? 'Down'
+      : 'Up'
+    : isNo
+      ? 'No'
+      : 'Yes';
   const headerLabel = `${sidePrefix} · ${isUpDown ? market.title : outcome.label}`;
 
   const handleClose = useCallback(() => {
@@ -189,16 +201,23 @@ export function TradeSheet({
                   <View style={styles.heroInputRow}>
                     <AppText style={styles.heroDollar}>$</AppText>
                     <TextInput
-                      value={amountText}
+                      value={formatAmountWithCommas(amountText)}
                       onChangeText={(value) => {
-                        const clean = value.replace(/[^0-9.]/g, '');
-                        setAmountText(clean === '' ? '0' : clean.replace(/^0+(?=\d)/, ''));
+                        const stripped = value.replace(/[^0-9.]/g, '');
+                        const [intPart, ...rest] = stripped.split('.');
+                        const normalizedInt =
+                          intPart === '' ? '0' : intPart.replace(/^0+(?=\d)/, '');
+                        const next =
+                          rest.length > 0
+                            ? `${normalizedInt}.${rest.join('').slice(0, 2)}`
+                            : normalizedInt;
+                        setAmountText(next);
                         setError('');
                       }}
                       keyboardType="decimal-pad"
                       style={styles.heroInput}
                       selectionColor={palette.primary}
-                      maxLength={8}
+                      maxLength={14}
                     />
                   </View>
                   <AppText style={styles.toWinText}>

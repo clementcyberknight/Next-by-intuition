@@ -58,10 +58,7 @@ export function MultiOutcomeChart({
       }));
       let d = `M ${coords[0].x} ${coords[0].y}`;
       for (let i = 1; i < coords.length; i += 1) {
-        const prev = coords[i - 1];
-        const curr = coords[i];
-        const midX = (prev.x + curr.x) / 2;
-        d += ` C ${midX} ${prev.y}, ${midX} ${curr.y}, ${curr.x} ${curr.y}`;
+        d += ` L ${coords[i].x} ${coords[i].y}`;
       }
       return { ...s, d, coords };
     });

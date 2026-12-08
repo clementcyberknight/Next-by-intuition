@@ -223,7 +223,7 @@ src/
     utils/
 ```
 
-Backend layout (see its README for detail): `src/api/routes` (auth, feed, markets, social, uploads, jupiter, support), `src/services`, `src/store`, `src/db` (Drizzle schema + migrations), `src/pipeline` (download → ffmpeg → R2), `src/jobs` (BullMQ / in-process).
+Backend layout (see its README for detail): `src/api/routes` (auth, feed, markets, social, uploads, jupiter, support), `src/services`, `src/store`, `src/db` (Drizzle schema + migrations), `src/pipeline` (upload → ffmpeg → R2), `src/jobs` (BullMQ / in-process).
 
 ## Scripts
 

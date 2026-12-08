@@ -77,7 +77,7 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
-      <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+      <KeyboardProvider>
         <ThemeProvider value={appTheme}>
           <WalletProvider>
             <ToastProvider>

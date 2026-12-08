@@ -486,7 +486,7 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
       animationType="slide"
       onRequestClose={onClose}
     >
-      <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+      <KeyboardProvider>
         <View style={styles.host}>
           <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close comments" />
           <Animated.View

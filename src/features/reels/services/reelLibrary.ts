@@ -86,6 +86,10 @@ export function getLikedReelsLocal(): StoredReelTile[] {
   return readList(LIKED_KEY);
 }
 
+export function isReelLikedLocal(reelId: string): boolean {
+  return readList(LIKED_KEY).some((item) => item.id === reelId);
+}
+
 export function setReelLikedLocal(reel: Reel, liked: boolean): void {
   const list = readList(LIKED_KEY).filter((item) => item.id !== reel.id);
   if (liked) {

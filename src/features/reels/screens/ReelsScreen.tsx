@@ -1,7 +1,9 @@
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -18,6 +20,7 @@ import { ReelSearchSheet } from '@/features/reels/components/ReelSearchSheet';
 import { ReelsHeader } from '@/features/reels/components/ReelsHeader';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
 import {
+  clearWatchedReels,
   getCachedReels,
   initReelVideoCache,
   markReelWatched,
@@ -46,6 +49,8 @@ export function ReelsScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [commentReel, setCommentReel] = useState<Reel | null>(null);
   const [activeReelId, setActiveReelId] = useState<string | null>(null);
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const activeReelIdRef = useRef<string | null>(null);
   const manualRefreshRef = useRef(false);
   const [reloadTick, setReloadTick] = useState(0);
@@ -60,6 +65,24 @@ export function ReelsScreen() {
 
   useEffect(() => {
     initReelVideoCache();
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsScreenFocused(true);
+      return () => {
+        setIsScreenFocused(false);
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => {
+      sub.remove();
+    };
   }, []);
 
   const handleChangeTab = useCallback((nextTab: ReelFeedTab) => {
@@ -93,14 +116,16 @@ export function ReelsScreen() {
       .catch((err: unknown) => {
         const message =
           err instanceof Error ? err.message : 'Unable to load video feed.';
-        console.error('[reels] Failed to load backend feed:', err);
         if (!active) return;
         manualRefreshRef.current = false;
-        setState((prev) => ({
-          items: prev.items,
-          loading: false,
-          error: prev.items.length > 0 ? null : message,
-        }));
+        setState((prev) => {
+          if (prev.items.length > 0) {
+            console.warn('[reels] Background feed refresh failed (using cached reels):', message);
+            return { items: prev.items, loading: false, error: null };
+          }
+          console.warn('[reels] Failed to load backend feed:', message);
+          return { items: prev.items, loading: false, error: message };
+        });
       });
 
     return () => {
@@ -146,22 +171,34 @@ export function ReelsScreen() {
     ({ viewableItems }: { viewableItems: ViewToken<Reel>[] }) => {
       const firstVisible = viewableItems.find((entry) => entry.isViewable && entry.item);
       if (firstVisible?.item) {
+        const previousId = activeReelIdRef.current;
+        if (previousId && previousId !== firstVisible.item.id) {
+          markReelWatched(previousId);
+        }
         setActiveReelId(firstVisible.item.id);
       }
     },
     [],
   );
 
+  const handleWatchAgain = useCallback(() => {
+    clearWatchedReels();
+    manualRefreshRef.current = true;
+    const cached = getCachedReels(tab);
+    setState({ items: cached, loading: cached.length === 0, error: null });
+    setReloadTick((t) => t + 1);
+  }, [tab]);
+
   const renderItem = useCallback(
     ({ item }: { item: Reel }) => (
       <ReelCard
         reel={item}
         height={height}
-        isActive={item.id === currentActiveId}
+        isActive={isScreenFocused && isAppActive && item.id === currentActiveId}
         onOpenComments={setCommentReel}
       />
     ),
-    [currentActiveId, height],
+    [currentActiveId, height, isAppActive, isScreenFocused],
   );
 
   const openSearchResult = useCallback(
@@ -210,13 +247,35 @@ export function ReelsScreen() {
 
     return (
       <View style={[styles.centerState, { height }]}>
-        <AppText variant="heading">No reels yet</AppText>
+        <AppText variant="heading">You&apos;re all caught up</AppText>
         <AppText variant="body" color="textSecondary" align="center">
-          Upload or seed videos on the backend to see them here.
+          You&apos;ve watched all available reels. Pull to refresh for new ones or replay watched reels.
         </AppText>
+        <View style={styles.emptyActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Refresh reels"
+            onPress={() => void loadFeed()}
+            style={styles.retryBtn}
+          >
+            <AppText variant="label" color="white">
+              Refresh
+            </AppText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Watch reels again"
+            onPress={handleWatchAgain}
+            style={styles.secondaryBtn}
+          >
+            <AppText variant="label" color="white">
+              Watch again
+            </AppText>
+          </Pressable>
+        </View>
       </View>
     );
-  }, [height, loadFeed, state.error, state.loading]);
+  }, [handleWatchAgain, height, loadFeed, state.error, state.loading]);
 
   return (
     <View style={styles.screen}>
@@ -278,11 +337,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  retryBtn: {
+  emptyActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     marginTop: 8,
+  },
+  retryBtn: {
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: palette.primary,
+  },
+  secondaryBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: palette.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.borderStrong,
   },
 });

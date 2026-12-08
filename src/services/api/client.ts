@@ -24,6 +24,13 @@ export function clearAuthToken(): void {
   kv.remove(StorageKeys.authToken);
 }
 
+function isFetchCanceledError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError') return true;
+  const code = (err as { code?: string }).code;
+  return code === 'ERR_FETCH_CANCELED' || err.message.includes('Fetch request has been canceled');
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -33,8 +40,9 @@ export async function apiRequest<T>(
     timeoutMs?: number;
   } = {},
 ): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
+  const method = options.method ?? 'GET';
+  const maxAttempts = method === 'GET' ? 2 : 1;
+  const timeoutMs = options.timeoutMs ?? 25_000;
   const token = options.token === undefined ? getAuthToken() : options.token;
 
   const headers: Record<string, string> = {
@@ -47,33 +55,48 @@ export async function apiRequest<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: controller.signal,
-    });
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
-    const text = await response.text();
-    const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    try {
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        method,
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: controller.signal,
+      });
 
-    if (!response.ok) {
-      const errObj =
-        typeof data.error === 'object' && data.error !== null
-          ? (data.error as { code?: string; message?: string })
-          : undefined;
-      throw new ApiError(
-        response.status,
-        errObj?.code ?? 'request_failed',
-        errObj?.message ?? `Request failed (${response.status})`,
-      );
+      const text = await response.text();
+      const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+
+      if (!response.ok) {
+        const errObj =
+          typeof data.error === 'object' && data.error !== null
+            ? (data.error as { code?: string; message?: string })
+            : undefined;
+        throw new ApiError(
+          response.status,
+          errObj?.code ?? 'request_failed',
+          errObj?.message ?? `Request failed (${response.status})`,
+        );
+      }
+
+      return data as T;
+    } catch (err: unknown) {
+      if (isFetchCanceledError(err)) {
+        if (attempt < maxAttempts) {
+          continue;
+        }
+        throw new ApiError(408, 'timeout', 'Request timed out. Please try again.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeout);
     }
-
-    return data as T;
-  } finally {
-    clearTimeout(timeout);
   }
+
+  throw new ApiError(408, 'timeout', 'Request timed out. Please try again.');
 }
 
 /**

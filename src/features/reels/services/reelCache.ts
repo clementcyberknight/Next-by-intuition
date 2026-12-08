@@ -59,6 +59,10 @@ export function markReelWatched(reelId: string): void {
   kv.set(WATCHED_KEY, JSON.stringify(filtered));
 }
 
+export function clearWatchedReels(): void {
+  kv.remove(WATCHED_KEY);
+}
+
 function cacheKey(tab: ReelFeedTab): string {
   return `${CACHE_KEY_PREFIX}${tab}`;
 }
@@ -77,8 +81,8 @@ function isValidCachedReel(entry: unknown): entry is Reel {
 }
 
 /**
- * Reads cached reels synchronously from MMKV, ordering unwatched reels first
- * so the user immediately watches videos they haven't seen while fresh ones load.
+ * Reads cached reels synchronously from MMKV, excluding reels the user has already watched
+ * so watched videos are never shown again.
  */
 export function getCachedReels(tab: ReelFeedTab): Reel[] {
   const raw = kv.getString(cacheKey(tab));
@@ -88,16 +92,7 @@ export function getCachedReels(tab: ReelFeedTab): Reel[] {
     if (!Array.isArray(parsed)) return [];
     const valid = parsed.filter(isValidCachedReel);
     const watched = getWatchedReelIds();
-    const unwatched: Reel[] = [];
-    const seen: Reel[] = [];
-    for (const reel of valid) {
-      if (watched.has(reel.id)) {
-        seen.push(reel);
-      } else {
-        unwatched.push(reel);
-      }
-    }
-    return [...unwatched, ...seen];
+    return valid.filter((reel) => !watched.has(reel.id));
   } catch {
     return [];
   }
@@ -137,20 +132,11 @@ export function mergeFreshReels(
 ): Reel[] {
   const watched = getWatchedReelIds();
 
-  // Order fresh reels with unwatched first
-  const freshUnwatched: Reel[] = [];
-  const freshWatched: Reel[] = [];
-  for (const reel of freshReels) {
-    if (watched.has(reel.id)) {
-      freshWatched.push(reel);
-    } else {
-      freshUnwatched.push(reel);
-    }
-  }
-  const orderedFresh = [...freshUnwatched, ...freshWatched];
+  // Strictly exclude videos the user has already watched
+  const unwatchedFresh = freshReels.filter((reel) => !watched.has(reel.id));
 
   if (isManualRefresh || currentFeed.length === 0) {
-    return orderedFresh;
+    return unwatchedFresh;
   }
 
   // Keep everything up to and including the currently playing reel so scroll & playback never jump.
@@ -164,11 +150,11 @@ export function mergeFreshReels(
   const head = currentFeed.slice(0, keepCount).map((item) => freshById.get(item.id) ?? item);
   const headIds = new Set(head.map((item) => item.id));
 
-  // Append all new/remaining fresh reels right after the active reel, then any remaining cached unwatched reels.
+  // Append all unwatched fresh reels right after the active reel, then any remaining unwatched cached reels.
   const tail: Reel[] = [];
   const addedIds = new Set(headIds);
 
-  for (const reel of orderedFresh) {
+  for (const reel of unwatchedFresh) {
     if (!addedIds.has(reel.id)) {
       tail.push(reel);
       addedIds.add(reel.id);
