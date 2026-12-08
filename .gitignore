@@ -3,6 +3,9 @@
 # dependencies
 node_modules/
 
+# bun is the package manager; do not commit npm's lockfile alongside bun.lock
+package-lock.json
+
 # Expo
 .expo/
 dist/
@@ -17,6 +20,7 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
@@ -29,16 +33,31 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+*.log
 
-# macOS
+# macOS / Windows
 .DS_Store
+Thumbs.db
 *.pem
 
-# local env files
-.env*.local
+# local env files (keep the checked-in .env.example)
+.env
+.env.*
+!.env.example
 
 # typescript
 *.tsbuildinfo
+
+# test output
+coverage/
+
+# editors
+.idea/
+.vscode/
+
+# scratch files
+.tmp-*
+*.tmp
 
 # generated native folders
 /ios

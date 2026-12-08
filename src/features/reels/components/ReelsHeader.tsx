@@ -1,12 +1,13 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { Heart, Plus, Search } from 'iconoir-react-native';
+import { useRouter } from 'expo-router';
+import { Plus, Search } from 'iconoir-react-native';
+import { useCallback } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/design/components/AppText';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
-import { useToast } from '@/shared/providers/ToastProvider';
 
 type ReelsHeaderProps = {
   tab: 'Reels' | 'Friends';
@@ -16,7 +17,11 @@ type ReelsHeaderProps = {
 
 export function ReelsHeader({ tab, onChangeTab, onOpenSearch }: ReelsHeaderProps) {
   const insets = useSafeAreaInsets();
-  const { showToast } = useToast();
+  const router = useRouter();
+
+  const handleCreatePress = useCallback(() => {
+    router.push('/(app)/create' as never);
+  }, [router]);
 
   return (
     <View style={[styles.host, { paddingTop: insets.top + 2 }]} pointerEvents="box-none">
@@ -26,14 +31,7 @@ export function ReelsHeader({ tab, onChangeTab, onOpenSearch }: ReelsHeaderProps
         pointerEvents="none"
       />
       <View style={styles.bar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Create a reel"
-          onPress={() => showToast('Create a reel')}
-          style={styles.iconButton}
-        >
-          <Plus width={24} height={24} color={palette.white} strokeWidth={1.8} />
-        </Pressable>
+        <View style={styles.leftSpacer} />
 
         <View style={styles.center}>
           <Pressable
@@ -72,11 +70,11 @@ export function ReelsHeader({ tab, onChangeTab, onOpenSearch }: ReelsHeaderProps
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Activity"
-            onPress={() => showToast('No new activity')}
-            style={styles.iconButton}
+            accessibilityLabel="Create a reel"
+            onPress={handleCreatePress}
+            style={styles.createButton}
           >
-            <Heart width={23} height={23} color={palette.white} strokeWidth={1.8} />
+            <Plus width={22} height={22} color={palette.white} strokeWidth={2.2} />
           </Pressable>
         </View>
       </View>
@@ -99,6 +97,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
+  },
+  leftSpacer: {
+    width: 78,
   },
   center: {
     flexDirection: 'row',
@@ -134,9 +135,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  createButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 4,
   },
 });

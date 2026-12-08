@@ -27,6 +27,7 @@ const ICONS: Record<
 export function ActivityRow({ activity }: { activity: WalletActivity }) {
   const config = ICONS[activity.kind];
   const positive = activity.amount >= 0;
+  const hasAmount = activity.amount !== 0;
   // Relative timestamps are display-only; the row is not a render-pure data source.
   // eslint-disable-next-line react-hooks/purity
   const minutes = (Date.now() - activity.createdAt) / 60000;
@@ -45,18 +46,17 @@ export function ActivityRow({ activity }: { activity: WalletActivity }) {
         </AppText>
       </View>
       <View style={styles.amountWrap}>
-        <AppText
-          style={[
-            styles.amount,
-            { color: positive ? palette.green : palette.offWhite },
-          ]}
-        >
-          {positive ? '+' : '−'}
-          {Math.abs(activity.amount).toLocaleString('en-US', {
-            style: 'currency',
-            currency: 'USD',
-          })}
-        </AppText>
+        {hasAmount ? (
+          <AppText
+            style={[styles.amount, { color: positive ? palette.green : palette.offWhite }]}
+          >
+            {positive ? '+' : '−'}
+            {Math.abs(activity.amount).toLocaleString('en-US', {
+              style: 'currency',
+              currency: 'USD',
+            })}
+          </AppText>
+        ) : null}
         <AppText variant="micro" color="textTertiary">
           {timeAgo(minutes)}
         </AppText>
@@ -69,8 +69,8 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 11,
+    gap: 12,
+    paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: palette.border,
   },
@@ -87,8 +87,8 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: Fonts.medium,
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 18,
     color: palette.offWhite,
   },
   amountWrap: {
@@ -97,7 +97,7 @@ const styles = StyleSheet.create({
   },
   amount: {
     fontFamily: Fonts.displayMedium,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 17,
   },
 });

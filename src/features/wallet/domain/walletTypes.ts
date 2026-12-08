@@ -9,6 +9,8 @@ export type PaperPosition = {
   entryPrice: number;
   currentPrice: number;
   createdAt: number;
+  claimable?: boolean;
+  payoutUsd?: number;
   icon?: 'bitcoin' | 'politics' | 'crypto' | 'sports';
 };
 

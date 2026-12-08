@@ -1,8 +1,8 @@
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Calendar, PlaySolid, ShareIos } from 'iconoir-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -23,11 +23,20 @@ import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
+import {
+  FollowListModal,
+  type FollowListTab,
+} from '@/features/profile/components/FollowListModal';
 import { ProfileTabs } from '@/features/profile/components/ProfileTabs';
-import { AvatarImages, ReelImages } from '@/shared/data/images';
+import {
+  fetchCreatorVideos,
+  fetchMyProfile,
+  type BackendProfile,
+} from '@/services/api/profileApi';
+import { AvatarImages } from '@/shared/data/images';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
 import { useWallet } from '@/shared/providers/WalletProvider';
-import { formatUsd } from '@/shared/utils/format';
+import { formatCompact, formatUsd } from '@/shared/utils/format';
 
 type ProfileTab = 'Videos' | 'Liked' | 'Saved';
 
@@ -39,34 +48,58 @@ type VideoTile = {
 
 const PROFILE_TABS: ProfileTab[] = ['Videos', 'Liked', 'Saved'];
 
-const VIDEOS_BY_TAB: Record<ProfileTab, VideoTile[]> = {
-  Videos: [
-    { id: 'v1', thumbnail: ReelImages.city, views: '14.2K' },
-    { id: 'v2', thumbnail: ReelImages.night, views: '9.8K' },
-    { id: 'v3', thumbnail: ReelImages.desk, views: '6.4K' },
-    { id: 'v4', thumbnail: ReelImages.horse, views: '22.1K' },
-    { id: 'v5', thumbnail: ReelImages.woman, views: '4.7K' },
-    { id: 'v6', thumbnail: ReelImages.city, views: '3.1K' },
-  ],
-  Liked: [
-    { id: 'l1', thumbnail: ReelImages.horse, views: '6.4K' },
-    { id: 'l2', thumbnail: ReelImages.desk, views: '12.4K' },
-    { id: 'l3', thumbnail: ReelImages.woman, views: '22.9K' },
-    { id: 'l4', thumbnail: ReelImages.night, views: '7.8K' },
-  ],
-  Saved: [
-    { id: 's1', thumbnail: ReelImages.desk, views: '12.4K' },
-    { id: 's2', thumbnail: ReelImages.city, views: '3.8K' },
-    { id: 's3', thumbnail: ReelImages.horse, views: '6.4K' },
-  ],
-};
-
 export function ProfileScreen() {
   const router = useRouter();
-  const { summary, refreshSolBalance } = useWallet();
+  const { address, summary, refreshSolBalance } = useWallet();
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState<ProfileTab>('Videos');
-  const { refreshing, onRefresh } = usePullToRefresh(refreshSolBalance);
+  const [profile, setProfile] = useState<BackendProfile | null>(null);
+  const [myVideos, setMyVideos] = useState<VideoTile[]>([]);
+  const [followModal, setFollowModal] = useState<FollowListTab | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => {
+    if (!address) return;
+    let active = true;
+    fetchMyProfile(address)
+      .then(async (me) => {
+        if (!active) return;
+        setProfile(me);
+        const vids = await fetchCreatorVideos(me.id);
+        if (!active) return;
+        setMyVideos(
+          vids.map((v) => ({
+            id: v.video.id,
+            thumbnail: { uri: v.video.thumbnailUrl ?? v.video.videoUrl },
+            views: formatCompact(v.video.viewCount),
+          })),
+        );
+      })
+      .catch((err: unknown) => {
+        console.error('[profile] Failed to load profile:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [address, reloadTick]);
+
+  // Re-read the profile when returning from Edit profile (name / picture).
+  const hasFocusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnce.current) {
+        hasFocusedOnce.current = true;
+        return;
+      }
+      setReloadTick((t) => t + 1);
+    }, []),
+  );
+
+  const handleRefreshAll = async () => {
+    setReloadTick((t) => t + 1);
+    await refreshSolBalance();
+  };
+  const { refreshing, onRefresh } = usePullToRefresh(handleRefreshAll);
 
   // Swapping tabs swaps the grid; the old grid is replaced instantly, so a short
   // fade + tiny directional slide reads as one continuous motion.
@@ -103,11 +136,12 @@ export function ProfileScreen() {
 
   const tileWidth = Math.floor((width - 4) / 3);
   const tileHeight = Math.round(tileWidth * 1.42);
-  const videos = VIDEOS_BY_TAB[activeTab];
+  const videos = activeTab === 'Videos' ? myVideos : [];
+  const username = profile?.username ?? (address ? `${address.slice(0, 6)}` : 'you');
 
   const handleShare = () => {
     void Share.share({
-      message: 'Follow @nova on Next.',
+      message: `Follow @${username} on Next.`,
     });
   };
 
@@ -149,15 +183,40 @@ export function ProfileScreen() {
 
         {/* Identity block */}
         <View style={styles.profileBlock}>
-          <Image source={AvatarImages.you} style={styles.avatar} contentFit="cover" />
+          <Image
+            source={profile?.avatarUrl ? { uri: profile.avatarUrl } : AvatarImages.you}
+            style={styles.avatar}
+            contentFit="cover"
+          />
 
-          <AppText style={styles.handle}>@nova</AppText>
+          <AppText style={styles.handle}>@{username}</AppText>
 
           <View style={styles.statsRow}>
-            <View style={styles.statPair}>
-              <AppText style={styles.statNumber}>1.2K</AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View followers"
+              onPress={() => profile?.username && setFollowModal('followers')}
+              style={styles.statPair}
+            >
+              <AppText style={styles.statNumber}>
+                {formatCompact(profile?.followerCount ?? 0)}
+              </AppText>
               <AppText style={styles.statLabel}>Followers</AppText>
-            </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View following"
+              onPress={() => profile?.username && setFollowModal('following')}
+              style={styles.statPair}
+            >
+              <AppText style={styles.statNumber}>
+                {formatCompact(profile?.followingCount ?? 0)}
+              </AppText>
+              <AppText style={styles.statLabel}>Following</AppText>
+            </Pressable>
+          </View>
+
+          <View style={[styles.statsRow, styles.statsRowSecondary]}>
             <View style={styles.statPair}>
               <AppText style={styles.statNumber}>
                 {formatUsd(summary.totalValue, { compact: true })}
@@ -216,6 +275,15 @@ export function ProfileScreen() {
           ))}
         </Animated.View>
       </ScrollView>
+
+      {profile?.username ? (
+        <FollowListModal
+          visible={followModal !== null}
+          username={profile.username}
+          initialTab={followModal ?? 'followers'}
+          onClose={() => setFollowModal(null)}
+        />
+      ) : null}
     </AppScreen>
   );
 }
@@ -287,6 +355,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 5,
+  },
+  statsRowSecondary: {
+    marginTop: 8,
   },
   statNumber: {
     fontFamily: Fonts.displaySemibold,

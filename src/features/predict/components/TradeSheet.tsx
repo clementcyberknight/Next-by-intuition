@@ -1,5 +1,6 @@
-import { Check, Xmark } from 'iconoir-react-native';
-import { useMemo, useState } from 'react';
+import { Image } from 'expo-image';
+import { Check, NavArrowRight, Xmark } from 'iconoir-react-native';
+import { useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -13,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/design/components/AppButton';
 import { AppText } from '@/design/components/AppText';
+import { MarketGlyph } from '@/design/components/MarketGlyph';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import type { Market, MarketOutcome } from '@/features/predict/domain/types';
@@ -25,68 +27,97 @@ type TradeSheetProps = {
   market: Market;
   outcome: MarketOutcome;
   side?: 'YES' | 'NO';
+  isUpDown?: boolean;
   onClose: () => void;
 };
 
-const QUICK_AMOUNTS = [10, 25, 50, 100];
+const QUICK_AMOUNTS = [20, 50, 100, 250] as const;
 
 export function TradeSheet({
   visible,
   market,
   outcome,
   side = 'YES',
+  isUpDown = false,
   onClose,
 }: TradeSheetProps) {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
-  const { summary, placePrediction } = useWallet();
-  const [amountText, setAmountText] = useState('25');
+  const { usdcBalance, placeLivePrediction } = useWallet();
+  const [amountText, setAmountText] = useState('0');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const isNo = side === 'NO' || outcome.id.endsWith(':no');
+  const effectivePrice = isNo
+    ? (outcome.noPrice ?? Math.max(0.1, Math.round((100 - outcome.price) * 10) / 10))
+    : outcome.price;
 
   const amount = Number.parseFloat(amountText) || 0;
-  const shares = amount > 0 ? amount / (outcome.price / 100) : 0;
-  const payout = shares;
+  const toWin = amount > 0 && effectivePrice > 0 ? amount / (effectivePrice / 100) : 0;
+  const availableBalance = usdcBalance;
 
-  const handleClose = () => {
-    setAmountText('25');
+  const sidePrefix = isUpDown ? (isNo ? 'Down' : 'Up') : isNo ? 'No' : 'Yes';
+  const headerLabel = `${sidePrefix} · ${isUpDown ? market.title : outcome.label}`;
+
+  const handleClose = useCallback(() => {
+    setAmountText('0');
     setError('');
     setSuccess(false);
     onClose();
-  };
+  }, [onClose]);
 
-  const accent = useMemo(() => {
-    if (
-      side === 'NO' ||
-      outcome.id === 'no' ||
-      outcome.id === 'down' ||
-      outcome.id === 'mouz'
-    ) {
-      return palette.red;
-    }
-    return palette.green;
-  }, [outcome.id, side]);
-
-  const handlePlace = () => {
-    const result = placePrediction({
-      marketId: market.id,
+  const handlePlace = useCallback(async () => {
+    if (submitting || amount <= 0) return;
+    const cleanMarketId = outcome.id.replace(/:no$/, '');
+    const tradeInput = {
+      marketId: cleanMarketId || market.id,
       marketTitle: market.title,
       outcome: outcome.label,
-      side,
+      side: isNo ? ('NO' as const) : ('YES' as const),
       amount,
-      price: outcome.price,
-      icon: market.glyph === 'btc' ? 'bitcoin' : market.glyph === 'cs' ? 'sports' : 'politics',
-    });
+      price: effectivePrice,
+      icon: (market.glyph === 'btc'
+        ? 'bitcoin'
+        : market.glyph === 'cs' || market.glyph === 'nba'
+          ? 'sports'
+          : 'politics') as 'bitcoin' | 'sports' | 'politics',
+    };
 
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-
+    setSubmitting(true);
     setError('');
-    setSuccess(true);
-    showToast('Prediction placed');
-  };
+    try {
+      const result = await placeLivePrediction(tradeInput);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setSuccess(true);
+      showToast('Signed & submitted to Jupiter');
+    } finally {
+      setSubmitting(false);
+    }
+  }, [
+    amount,
+    effectivePrice,
+    isNo,
+    market.glyph,
+    market.id,
+    market.title,
+    outcome.id,
+    outcome.label,
+    placeLivePrediction,
+    showToast,
+    submitting,
+  ]);
+
+  const oddsLabel = useMemo(
+    () => `Odds ${Number.isInteger(effectivePrice) ? effectivePrice : effectivePrice.toFixed(1)}¢`,
+    [effectivePrice],
+  );
+
+  const canConfirm = amount > 0 && !submitting;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
@@ -100,167 +131,158 @@ export function TradeSheet({
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboard}
         >
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 18) }]}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 12, 22) }]}>
             <View style={styles.handle} />
 
             {success ? (
               <View style={styles.success}>
                 <View style={styles.successIcon}>
-                  <Check width={36} height={36} color={palette.white} strokeWidth={2.4} />
+                  <Check width={34} height={34} color={palette.white} strokeWidth={2.4} />
                 </View>
                 <AppText variant="displaySmall" align="center">
-                  You&apos;re in.
+                  Order submitted.
                 </AppText>
                 <AppText variant="body" color="textSecondary" align="center">
-                  {formatUsd(amount)} on {outcome.label} at {outcome.price}¢.
+                  {formatUsd(amount)} on {headerLabel} ({oddsLabel}).
                 </AppText>
-                <View style={styles.successCard}>
-                  <View style={styles.successRow}>
-                    <AppText variant="caption" color="textTertiary">
-                      Potential payout
-                    </AppText>
-                    <AppText style={styles.successValue}>{formatUsd(payout)}</AppText>
-                  </View>
-                  <View style={styles.successRow}>
-                    <AppText variant="caption" color="textTertiary">
-                      Position
-                    </AppText>
-                    <AppText style={styles.successValue}>
-                      {shares.toFixed(1)} shares
-                    </AppText>
-                  </View>
-                </View>
-                <AppButton label="Done" onPress={handleClose} style={styles.fullButton} />
-                <AppText variant="caption" color="textTertiary" align="center">
-                  Your position is now live in the market.
-                </AppText>
+                <AppButton
+                  label="Done"
+                  variant="primary"
+                  onPress={handleClose}
+                  style={styles.fullBtn}
+                />
               </View>
             ) : (
               <>
+                {/* Top Header: Thumbnail + Title/Odds + Close X (Screenshots 3 & 4) */}
                 <View style={styles.header}>
+                  <View style={styles.thumb}>
+                    {market.imageUrl ? (
+                      <Image
+                        source={{ uri: market.imageUrl }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <MarketGlyph glyph={market.glyph} accent={palette.primary} size={42} />
+                    )}
+                  </View>
                   <View style={styles.headerCopy}>
-                    <AppText variant="labelSmall" color="textTertiary">
-                      MAKE A PREDICTION
+                    <AppText style={styles.headerTitle} numberOfLines={1}>
+                      {headerLabel}
                     </AppText>
-                    <AppText variant="subtitle" numberOfLines={2}>
-                      {market.title}
-                    </AppText>
+                    <AppText style={styles.headerOdds}>{oddsLabel}</AppText>
                   </View>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Close"
                     onPress={handleClose}
-                    style={styles.close}
+                    style={styles.closeBtn}
                   >
-                    <Xmark width={19} height={19} color={palette.white} strokeWidth={1.8} />
+                    <Xmark width={20} height={20} color={palette.white} strokeWidth={2} />
                   </Pressable>
                 </View>
 
-                <View style={styles.outcomePill}>
-                  <View style={[styles.outcomeDot, { backgroundColor: accent }]} />
-                  <AppText style={styles.outcomeName}>{outcome.label}</AppText>
-                  <AppText style={[styles.outcomePrice, { color: accent }]}>
-                    {outcome.price}¢
-                  </AppText>
-                  <AppText variant="micro" color="textTertiary">
-                    {outcome.price}% implied
-                  </AppText>
-                </View>
-
-                <View style={styles.amountSection}>
-                  <View style={styles.amountLabelRow}>
-                    <AppText variant="label" color="textSecondary">
-                      Amount
-                    </AppText>
-                    <AppText variant="caption" color="textTertiary">
-                      Available {formatUsd(summary.cash)}
-                    </AppText>
-                  </View>
-
-                  <View style={styles.amountInputWrap}>
-                    <AppText style={styles.dollar}>$</AppText>
+                {/* Centered Hero $0 + Green "To win $0.00" (Screenshots 3 & 4) */}
+                <View style={styles.heroAmount}>
+                  <View style={styles.heroInputRow}>
+                    <AppText style={styles.heroDollar}>$</AppText>
                     <TextInput
                       value={amountText}
                       onChangeText={(value) => {
-                        setAmountText(value.replace(/[^0-9.]/g, ''));
+                        const clean = value.replace(/[^0-9.]/g, '');
+                        setAmountText(clean === '' ? '0' : clean.replace(/^0+(?=\d)/, ''));
                         setError('');
                       }}
                       keyboardType="decimal-pad"
-                      placeholder="0"
-                      placeholderTextColor={palette.textTertiary}
-                      style={styles.amountInput}
+                      style={styles.heroInput}
                       selectionColor={palette.primary}
+                      maxLength={8}
                     />
-                    <AppText style={styles.currency}>USD</AppText>
                   </View>
+                  <AppText style={styles.toWinText}>
+                    To win {formatUsd(toWin)}
+                  </AppText>
+                </View>
 
-                  <View style={styles.quickRow}>
-                    {QUICK_AMOUNTS.map((quick) => (
+                {/* Quick Amount Pills: $20 | $50 | $100 | $250 */}
+                <View style={styles.quickRow}>
+                  {QUICK_AMOUNTS.map((quick) => {
+                    const selected = amount === quick;
+                    return (
                       <Pressable
                         key={quick}
                         accessibilityRole="button"
-                        accessibilityLabel={`Set amount to ${quick} dollars`}
                         onPress={() => {
                           setAmountText(String(quick));
                           setError('');
                         }}
-                        style={[
-                          styles.quickChip,
-                          amount === quick && {
-                            backgroundColor: palette.primaryMuted,
-                            borderColor: palette.primarySoft,
-                          },
-                        ]}
+                        style={[styles.quickPill, selected && styles.quickPillSelected]}
                       >
                         <AppText
                           style={[
-                            styles.quickText,
-                            amount === quick && { color: palette.primary },
+                            styles.quickPillText,
+                            selected && styles.quickPillTextSelected,
                           ]}
                         >
                           ${quick}
                         </AppText>
                       </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
                 </View>
 
-                <View style={styles.summary}>
-                  <View style={styles.summaryRow}>
-                    <AppText variant="caption" color="textTertiary">
-                      Shares
-                    </AppText>
-                    <AppText style={styles.summaryValue}>{shares.toFixed(2)}</AppText>
+                {/* Pay with + Total rows (Screenshots 3 & 4) */}
+                <View style={styles.metaRows}>
+                  <View style={styles.metaRow}>
+                    <AppText style={styles.metaLabel}>Pay with</AppText>
+                    <View style={styles.payWithRight}>
+                      <View style={styles.usdcDot} />
+                      <AppText style={styles.payWithValue}>
+                        Wallet USDC ({formatUsd(availableBalance)})
+                      </AppText>
+                      <NavArrowRight width={15} height={15} color={palette.textTertiary} strokeWidth={2} />
+                    </View>
                   </View>
-                  <View style={styles.summaryRow}>
-                    <AppText variant="caption" color="textTertiary">
-                      Potential payout
+
+                  <View style={styles.metaRow}>
+                    <AppText style={styles.totalLabel}>Total</AppText>
+                    <AppText style={styles.totalValue}>
+                      ${amount > 0 ? amount.toLocaleString('en-US') : '0'}
                     </AppText>
-                    <AppText style={[styles.summaryValue, { color: palette.primary }]}>
-                      {formatUsd(payout)}
-                    </AppText>
-                  </View>
-                  <View style={styles.summaryRow}>
-                    <AppText variant="caption" color="textTertiary">
-                      Network fee
-                    </AppText>
-                    <AppText style={styles.summaryValue}>$0.00</AppText>
                   </View>
                 </View>
 
                 {error ? (
-                  <AppText variant="caption" style={styles.error}>
-                    {error}
-                  </AppText>
+                  <View style={styles.errorBanner}>
+                    <AppText variant="caption" color="danger">
+                      {error}
+                    </AppText>
+                  </View>
                 ) : null}
 
-                <AppButton
-                  label={`Place prediction · ${formatUsd(amount, { decimals: 0 })}`}
-                  onPress={handlePlace}
-                  disabled={amount <= 0}
-                />
-                <AppText variant="micro" color="textTertiary" align="center">
-                  Play balance only. No real funds are moved in this preview.
+                {/* Confirm Pill Button */}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canConfirm}
+                  onPress={() => void handlePlace()}
+                  style={[
+                    styles.confirmBtn,
+                    canConfirm ? styles.confirmBtnActive : styles.confirmBtnDisabled,
+                  ]}
+                >
+                  <AppText
+                    style={[
+                      styles.confirmText,
+                      !canConfirm && styles.confirmTextDisabled,
+                    ]}
+                  >
+                    {submitting ? 'Signing & Confirming…' : 'Confirm'}
+                  </AppText>
+                </Pressable>
+
+                <AppText style={styles.legalText} align="center">
+                  Trades sign on-device and execute via Jupiter Prediction Markets.
                 </AppText>
               </>
             )}
@@ -279,192 +301,221 @@ const styles = StyleSheet.create({
   scrim: {
     position: 'absolute',
     top: 0,
-    left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.66)',
+    left: 0,
+    backgroundColor: palette.overlay,
   },
   keyboard: {
     width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
   },
   sheet: {
-    backgroundColor: '#111113',
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingTop: 10,
+    backgroundColor: palette.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.borderStrong,
     paddingHorizontal: 20,
-    gap: 16,
+    paddingTop: 10,
+    gap: 20,
   },
   handle: {
-    width: 36,
+    width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.2)',
     alignSelf: 'center',
-    marginBottom: 2,
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 12,
+  },
+  thumb: {
+    width: 42,
+    height: 42,
+    borderRadius: 11,
+    overflow: 'hidden',
+    backgroundColor: palette.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerCopy: {
     flex: 1,
-    gap: 3,
+    gap: 2,
   },
-  close: {
+  headerTitle: {
+    fontFamily: Fonts.semibold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: palette.white,
+  },
+  headerOdds: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 17,
+    color: palette.textSecondary,
+  },
+  closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.07)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  outcomePill: {
+  heroAmount: {
+    alignItems: 'center',
+    paddingVertical: 10,
+    gap: 6,
+  },
+  heroInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    paddingHorizontal: 12,
-    height: 44,
+    justifyContent: 'center',
   },
-  outcomeDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  heroDollar: {
+    fontFamily: Fonts.displayBold,
+    fontSize: 48,
+    lineHeight: 56,
+    color: palette.white,
   },
-  outcomeName: {
-    flex: 1,
-    fontFamily: Fonts.semibold,
-    fontSize: 13,
-    lineHeight: 17,
-    color: palette.offWhite,
+  heroInput: {
+    fontFamily: Fonts.displayBold,
+    fontSize: 48,
+    lineHeight: 56,
+    color: palette.white,
+    padding: 0,
+    minWidth: 34,
+    textAlign: 'center',
   },
-  outcomePrice: {
-    fontFamily: Fonts.displaySemibold,
+  toWinText: {
+    fontFamily: Fonts.medium,
     fontSize: 15,
     lineHeight: 19,
-  },
-  amountSection: {
-    gap: 8,
-  },
-  amountLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  amountInputWrap: {
-    height: 64,
-    borderRadius: 18,
-    backgroundColor: palette.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-  },
-  dollar: {
-    fontFamily: Fonts.displayRegular,
-    fontSize: 26,
-    lineHeight: 31,
-    color: palette.textTertiary,
-  },
-  amountInput: {
-    flex: 1,
-    color: palette.white,
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 30,
-    lineHeight: 36,
-    padding: 0,
-    marginLeft: 3,
-    minWidth: 0,
-  },
-  currency: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    lineHeight: 15,
-    color: palette.textTertiary,
+    color: palette.green,
   },
   quickRow: {
     flexDirection: 'row',
-    gap: 7,
+    gap: 10,
   },
-  quickChip: {
+  quickPill: {
     flex: 1,
-    height: 34,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: palette.surfaceSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  quickText: {
-    fontFamily: Fonts.displayMedium,
-    fontSize: 11,
-    lineHeight: 14,
+  quickPillSelected: {
+    backgroundColor: palette.primaryMuted,
+    borderWidth: 1,
+    borderColor: palette.primary,
+  },
+  quickPillText: {
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 14,
+    lineHeight: 18,
+    color: palette.white,
+  },
+  quickPillTextSelected: {
+    color: palette.primaryLight,
+  },
+  metaRows: {
+    gap: 14,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  metaLabel: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 20,
     color: palette.textSecondary,
   },
-  summary: {
-    gap: 8,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.035)',
-    padding: 13,
-  },
-  summaryRow: {
+  payWithRight: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
-  summaryValue: {
-    fontFamily: Fonts.displayMedium,
+  usdcDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: palette.primary,
+  },
+  payWithValue: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    lineHeight: 20,
+    color: palette.white,
+  },
+  totalLabel: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 20,
+    color: palette.textSecondary,
+    textDecorationLine: 'underline',
+    textDecorationStyle: 'dotted',
+  },
+  totalValue: {
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: palette.white,
+  },
+  errorBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: palette.redMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 97, 114, 0.28)',
+  },
+  confirmBtn: {
+    height: 52,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmBtnActive: {
+    backgroundColor: palette.primary,
+  },
+  confirmBtnDisabled: {
+    backgroundColor: palette.surfaceSoft,
+  },
+  confirmText: {
+    fontFamily: Fonts.semibold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: palette.white,
+  },
+  confirmTextDisabled: {
+    color: palette.textTertiary,
+  },
+  legalText: {
+    fontFamily: Fonts.regular,
     fontSize: 12,
-    lineHeight: 15,
-    color: palette.offWhite,
-  },
-  error: {
-    color: palette.red,
-  },
-  fullButton: {
-    width: '100%',
-    marginTop: 4,
+    lineHeight: 16,
+    color: palette.textTertiary,
   },
   success: {
     alignItems: 'center',
-    paddingTop: 14,
-    gap: 9,
+    paddingVertical: 18,
+    gap: 10,
   },
   successIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     backgroundColor: palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
-  successCard: {
+  fullBtn: {
     width: '100%',
-    borderRadius: 16,
-    backgroundColor: palette.surface,
-    padding: 14,
-    gap: 10,
-    marginTop: 7,
-  },
-  successRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  successValue: {
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 13,
-    lineHeight: 17,
-    color: palette.offWhite,
+    marginTop: 8,
   },
 });

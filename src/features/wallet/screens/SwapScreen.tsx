@@ -1,262 +1,334 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { Check, DataTransferBoth } from 'iconoir-react-native';
-import { useState } from 'react';
+import { RefreshDouble } from 'iconoir-react-native';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppButton } from '@/design/components/AppButton';
 import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
-import { ScreenHeader } from '@/design/components/ScreenHeader';
+import { TokenAmountCard } from '@/features/wallet/components/TokenAmountCard';
+import { TokenPickerModal } from '@/features/wallet/components/TokenPickerModal';
+import { WalletSheetHeader } from '@/features/wallet/components/WalletSheetHeader';
+import { buildLiveTradeTokens, type TradeToken } from '@/features/wallet/data/tradeTokens';
+import { formatDollar, formatTokenAmount } from '@/features/wallet/domain/amounts';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
+import { executeJupiterSwap, fetchJupiterSwapQuote } from '@/services/api/jupiterApi';
+import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
-import { TokenImages } from '@/shared/data/images';
-import { formatUsd } from '@/shared/utils/format';
 
-const SOL_PRICE = 246.18;
+const SLIPPAGE_BPS = 50;
+const QUOTE_DEBOUNCE_MS = 500;
+
+function SwapSwitchButton({ onPress }: { onPress: () => void }) {
+  return (
+    <View style={styles.switchContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Switch swap tokens"
+        onPress={onPress}
+        style={({ pressed }) => [styles.switchButton, pressed && styles.switchPressed]}
+      >
+        <View style={styles.switchCircle}>
+          <RefreshDouble width={20} height={20} color={palette.white} strokeWidth={2} />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
 
 export function SwapScreen() {
   const router = useRouter();
-  const { solBalance } = useWallet();
-  const [amountText, setAmountText] = useState('0.25');
-  const [success, setSuccess] = useState(false);
-  const amount = Number.parseFloat(amountText) || 0;
-  const usdcOut = amount * SOL_PRICE * 0.998;
+  const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
+  const { address, tokens, solBalance, usdcBalance, refreshSolBalance } = useWallet();
 
-  if (success) {
-    return (
-      <AppScreen edges={['top']} style={styles.screen}>
-        <ScreenHeader title="Swap" />
-        <View style={styles.successBody}>
-          <View style={styles.successIcon}>
-            <Check width={38} height={38} color={palette.white} strokeWidth={2.4} />
-          </View>
-          <AppText variant="displaySmall" align="center">
-            Swap complete.
-          </AppText>
-          <AppText variant="body" color="textSecondary" align="center">
-            {formatUsd(usdcOut)} USDC added to your wallet.
-          </AppText>
-          <AppButton
-            label="Done"
-            onPress={() => router.replace('/(app)/(tabs)/wallet' as never)}
-            style={styles.full}
-          />
-        </View>
-      </AppScreen>
-    );
-  }
+  const swapTokens = useMemo(
+    () =>
+      buildLiveTradeTokens(tokens, solBalance, usdcBalance).filter(
+        (token) => token.mint !== null,
+      ),
+    [solBalance, tokens, usdcBalance],
+  );
+  const [inputTokenId, setInputTokenId] = useState<string | null>(null);
+  const [outputTokenId, setOutputTokenId] = useState<string | null>(null);
+  const inputToken: TradeToken =
+    swapTokens.find((t) => t.id === inputTokenId) ?? swapTokens[0];
+  const outputToken: TradeToken =
+    swapTokens.find((t) => t.id === outputTokenId) ??
+    swapTokens.find((t) => t.id !== inputToken.id) ??
+    swapTokens[0];
+  const setInputToken = (token: TradeToken) => setInputTokenId(token.id);
+  const setOutputToken = (token: TradeToken) => setOutputTokenId(token.id);
+  const [inputAmount, setInputAmount] = useState('');
+  const [quote, setQuote] = useState<{ key: string; outAmount: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<'input' | 'output' | null>(null);
+
+  const parsedInput = Number.parseFloat(inputAmount) || 0;
+  const rawAmount = Math.floor(parsedInput * 10 ** inputToken.decimals);
+  const inputMint = inputToken.mint;
+  const outputMint = outputToken.mint;
+  const quoteKey = `${inputMint ?? 'x'}:${outputMint ?? 'x'}:${rawAmount}`;
+
+  useEffect(() => {
+    if (parsedInput <= 0 || inputMint === null || outputMint === null || inputMint === outputMint) {
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(() => {
+      fetchJupiterSwapQuote({
+        inputMint,
+        outputMint,
+        amount: String(rawAmount),
+        slippageBps: SLIPPAGE_BPS,
+      })
+        .then((next) => {
+          if (active) setQuote({ key: quoteKey, outAmount: next.outAmount });
+        })
+        .catch((error: unknown) => {
+          console.warn('[swap] Quote failed', error);
+          if (active) setQuote(null);
+        });
+    }, QUOTE_DEBOUNCE_MS);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [parsedInput, rawAmount, inputMint, outputMint, quoteKey]);
+
+  // Only trust a quote that was requested for the current pair and amount.
+  const quoteOut = quote?.key === quoteKey ? quote.outAmount : null;
+
+  // Fall back to a price-ratio estimate until the live quote lands.
+  const estimatedOut =
+    parsedInput > 0 && outputToken.price > 0
+      ? (parsedInput * inputToken.price * 0.999) / outputToken.price
+      : 0;
+  const outputTokens = quoteOut ? Number(quoteOut) / 10 ** outputToken.decimals : estimatedOut;
+
+  const outputAmountText = parsedInput > 0 ? formatTokenAmount(outputTokens) : '';
+  const inputDollarAmount = formatDollar(parsedInput * inputToken.price);
+  const outputDollarAmount = formatDollar(parsedInput > 0 ? outputTokens * outputToken.price : 0);
+
+  const handleClose = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/wallet' as never);
+  };
+
+  const switchTokens = () => {
+    setInputToken(outputToken);
+    setOutputToken(inputToken);
+  };
+
+  const selectToken = (token: TradeToken) => {
+    if (pickerTarget === 'input') {
+      if (token.id === outputToken.id) switchTokens();
+      else setInputToken(token);
+    } else if (pickerTarget === 'output') {
+      if (token.id === inputToken.id) switchTokens();
+      else setOutputToken(token);
+    }
+    setPickerTarget(null);
+  };
+
+  const executeSwap = async () => {
+    if (submitting) return;
+
+    if (parsedInput <= 0) {
+      showToast('Please enter an amount to swap', 'error');
+      return;
+    }
+
+    if (inputToken.id === outputToken.id) {
+      showToast('Select two different tokens', 'error');
+      return;
+    }
+
+    if (!address) {
+      showToast('Wallet is not ready yet', 'error');
+      return;
+    }
+
+    if (parsedInput > inputToken.amount) {
+      showToast(`You have ${inputToken.amount} ${inputToken.symbol}`, 'error');
+      return;
+    }
+
+    if (inputMint === null || outputMint === null) {
+      showToast('This pair is not supported yet', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await executeJupiterSwap({
+        taker: address,
+        inputMint,
+        outputMint,
+        amount: String(rawAmount),
+        slippageBps: SLIPPAGE_BPS,
+      });
+
+      if (result.status !== 'Success') {
+        showToast(result.error ?? 'Swap failed', 'error');
+        return;
+      }
+
+      showToast(`Swapped ${inputAmount} ${inputToken.symbol}`);
+      setInputAmount('');
+      setQuote(null);
+      void refreshSolBalance();
+    } catch (error: unknown) {
+      showToast(error instanceof Error ? error.message : 'Unable to execute swap', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
-    <AppScreen edges={['top']} style={styles.screen}>
-      <ScreenHeader title="Swap" subtitle="Solana · Devnet" />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}
-      >
+    <AppScreen edges={[]} style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+      <WalletSheetHeader title="Swap" onClose={handleClose} />
+
+      <KeyboardAvoidingView style={styles.keyboardContainer} behavior="padding">
         <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 24) },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.content}
         >
-          <View style={styles.titleBlock}>
-            <AppText variant="displayMedium">Swap without the noise.</AppText>
-            <AppText variant="body" color="textSecondary">
-              Best route across Solana liquidity, signed on this device.
-            </AppText>
+          <View style={styles.swapCardsContainer}>
+            <TokenAmountCard
+              token={inputToken}
+              amount={inputAmount}
+              onChangeAmount={setInputAmount}
+              dollarAmount={inputDollarAmount}
+              onPressTokenSelect={() => setPickerTarget('input')}
+              isEditable
+              showFeeInfo={false}
+            />
+
+            <SwapSwitchButton onPress={switchTokens} />
+
+            <TokenAmountCard
+              token={outputToken}
+              amount={outputAmountText}
+              dollarAmount={outputDollarAmount}
+              onPressTokenSelect={() => setPickerTarget('output')}
+              isEditable={false}
+              showFeeInfo
+              feeText="fees 0.1%"
+            />
           </View>
 
-          <View style={styles.swapCard}>
-            <View style={styles.tokenRow}>
-              <View style={styles.tokenIdentity}>
-                <Image source={TokenImages.solana} style={styles.tokenIcon} contentFit="cover" />
-                <View>
-                  <AppText variant="label">You pay</AppText>
-                  <AppText style={styles.tokenSymbol}>SOL</AppText>
-                </View>
-              </View>
-              <View style={styles.amountWrap}>
-                <TextInput
-                  value={amountText}
-                  onChangeText={(value) => setAmountText(value.replace(/[^0-9.]/g, ''))}
-                  keyboardType="decimal-pad"
-                  style={styles.amountInput}
-                  selectionColor={palette.primary}
-                  placeholder="0"
-                  placeholderTextColor={palette.textTertiary}
-                />
-                <AppText variant="caption" color="textTertiary">
-                  Balance {solBalance.toFixed(4)}
-                </AppText>
-              </View>
-            </View>
-
-            <View style={styles.swapDivider}>
-              <View style={styles.swapDirection}>
-                <DataTransferBoth width={18} height={18} color={palette.white} strokeWidth={1.9} />
-              </View>
-            </View>
-
-            <View style={styles.tokenRow}>
-              <View style={styles.tokenIdentity}>
-                <Image source={TokenImages.usdc} style={styles.tokenIcon} contentFit="cover" />
-                <View>
-                  <AppText variant="label">You receive</AppText>
-                  <AppText style={styles.tokenSymbol}>USDC</AppText>
-                </View>
-              </View>
-              <View style={styles.amountWrap}>
-                <AppText style={styles.receiveAmount}>{usdcOut.toFixed(2)}</AppText>
-                <AppText variant="caption" color="textTertiary">
-                  1 SOL = {SOL_PRICE.toFixed(2)} USDC
-                </AppText>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.quoteCard}>
-            <View style={styles.quoteRow}>
-              <AppText variant="caption" color="textTertiary">
-                Rate
-              </AppText>
-              <AppText style={styles.quoteValue}>1 SOL = {SOL_PRICE.toFixed(2)} USDC</AppText>
-            </View>
-            <View style={styles.quoteRow}>
-              <AppText variant="caption" color="textTertiary">
-                Slippage
-              </AppText>
-              <AppText style={styles.quoteValue}>0.5%</AppText>
-            </View>
-            <View style={styles.quoteRow}>
-              <AppText variant="caption" color="textTertiary">
-                Network fee
-              </AppText>
-              <AppText style={styles.quoteValue}>$0.00</AppText>
-            </View>
-          </View>
-
-          <AppButton
-            label="Review swap"
-            variant="primary"
-            onPress={() => setSuccess(true)}
-          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Make swap"
+            onPress={() => void executeSwap()}
+            disabled={submitting}
+            style={({ pressed }) => [
+              styles.swapButton,
+              submitting && styles.swapButtonDisabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            {submitting ? (
+              <ActivityIndicator color={palette.white} />
+            ) : (
+              <AppText style={styles.swapButtonText}>Make swap</AppText>
+            )}
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <TokenPickerModal
+        visible={pickerTarget !== null}
+        tokens={swapTokens}
+        onClose={() => setPickerTarget(null)}
+        onSelectToken={selectToken}
+        mode={pickerTarget === 'input' ? 'input' : 'output'}
+      />
     </AppScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  screen: { flex: 1, backgroundColor: palette.black },
-  content: { paddingHorizontal: 20, paddingBottom: 30, gap: 18 },
-  titleBlock: { gap: 5, marginTop: 6 },
-  swapCard: {
-    borderRadius: 24,
-    backgroundColor: palette.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    padding: 15,
-  },
-  tokenRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 7,
-  },
-  tokenIdentity: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  tokenIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-  },
-  tokenSymbol: {
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 16,
-    lineHeight: 20,
-    color: palette.white,
-  },
-  amountWrap: {
+  screen: {
     flex: 1,
-    alignItems: 'flex-end',
-    gap: 2,
+    backgroundColor: palette.black,
   },
-  amountInput: {
-    width: '100%',
-    textAlign: 'right',
-    padding: 0,
-    color: palette.white,
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 26,
-    lineHeight: 32,
-  },
-  receiveAmount: {
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 26,
-    lineHeight: 32,
-    color: palette.white,
-  },
-  swapDivider: {
-    height: 1,
-    backgroundColor: palette.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 8,
-  },
-  swapDirection: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: palette.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: palette.surface,
-  },
-  quoteCard: {
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.035)',
-    padding: 13,
-    gap: 9,
-  },
-  quoteRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  quoteValue: {
-    fontFamily: Fonts.displayMedium,
-    fontSize: 12,
-    lineHeight: 15,
-    color: palette.offWhite,
-  },
-  successBody: {
+  keyboardContainer: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
     paddingHorizontal: 24,
-    gap: 9,
+    justifyContent: 'space-between',
+    flexGrow: 1,
   },
-  successIcon: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: palette.primary,
+  swapCardsContainer: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  switchContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginVertical: -16,
+    zIndex: 10,
   },
-  full: { width: '100%', marginTop: 8 },
+  switchButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: palette.primary,
+    borderWidth: 2.5,
+    borderColor: palette.black,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchPressed: {
+    transform: [{ scale: 0.94 }],
+  },
+  swapButton: {
+    width: '100%',
+    height: 57,
+    backgroundColor: palette.primary,
+    borderRadius: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 36,
+  },
+  swapButtonDisabled: {
+    opacity: 0.6,
+  },
+  swapButtonText: {
+    color: palette.white,
+    fontFamily: Fonts.displayMedium,
+    fontSize: 18,
+    lineHeight: 21,
+  },
+  pressed: {
+    opacity: 0.8,
+  },
 });

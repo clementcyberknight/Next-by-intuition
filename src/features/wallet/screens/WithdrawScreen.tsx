@@ -30,6 +30,8 @@ import { IconButton } from '@/design/components/IconButton';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import { Radius } from '@/design/foundations/radius';
+import { sendSolanaViaJupiter } from '@/services/api/jupiterApi';
+import { USDC_MINT } from '@/services/wallet/walletService';
 import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
 import { TokenImages } from '@/shared/data/images';
@@ -37,27 +39,64 @@ import { formatUsd, shortAddress } from '@/shared/utils/format';
 import { solscanAccountUrl } from '@/services/wallet/walletService';
 import * as Clipboard from 'expo-clipboard';
 
-const QUICK_AMOUNTS = [100, 300, 500];
+const QUICK_AMOUNTS = [10, 50, 100];
 
 export function WithdrawScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
-  const { address, cash, summary, withdraw } = useWallet();
+  const { address, usdcBalance, refreshSolBalance } = useWallet();
+  const cash = usdcBalance;
 
-  const [amountText, setAmountText] = useState('300');
+  const [amountText, setAmountText] = useState('');
+  const [destination, setDestination] = useState('');
   const [success, setSuccess] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const amount = Number.parseFloat(amountText) || 0;
 
-  const submit = () => {
-    const result = withdraw(amount);
-    if (!result.ok) {
-      setError(result.error);
+  const submit = async () => {
+    if (submitting) return;
+    const to = destination.trim();
+    if (!address) {
+      setError('Wallet is not ready yet.');
       return;
     }
+    if (to.length < 32 || to.length > 44) {
+      setError('Enter a valid Solana destination address.');
+      return;
+    }
+    if (to === address) {
+      setError('Destination must be a different wallet.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Enter an amount greater than zero.');
+      return;
+    }
+    if (amount > cash) {
+      setError('That amount is above your USDC balance.');
+      return;
+    }
+
+    setSubmitting(true);
     setError('');
-    setSuccess(true);
+    try {
+      await sendSolanaViaJupiter({
+        from: address,
+        to,
+        amountAtomic: String(Math.floor(amount * 1_000_000)),
+        mint: USDC_MINT,
+      });
+      setSuccess(true);
+      void refreshSolBalance();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Withdrawal failed.';
+      console.error('[withdraw] Jupiter transfer failed:', err);
+      setError(msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (success) {
@@ -193,8 +232,8 @@ export function WithdrawScreen() {
           <View style={styles.hero}>
             <AppText variant="displayMedium">Take your wins out.</AppText>
             <AppText variant="body" color="textSecondary">
-              Move your available play balance to your Solana wallet. Instant, non-custodial, no
-              network fee.
+              Send USDC from your Solana wallet to any address. Signed on this device and
+              landed via Jupiter.
             </AppText>
           </View>
 
@@ -205,7 +244,7 @@ export function WithdrawScreen() {
               </View>
               <View style={styles.balanceCopy}>
                 <AppText variant="caption" color="textTertiary">
-                  Available to withdraw
+                  USDC balance
                 </AppText>
                 <AppText style={styles.balanceValue}>{formatUsd(cash)}</AppText>
               </View>
@@ -278,15 +317,32 @@ export function WithdrawScreen() {
                 contentFit="cover"
               />
               <View style={styles.destinationCopy}>
-                <AppText variant="label">Solana wallet</AppText>
-                <AppText variant="caption" color="textTertiary">
-                  {shortAddress(address, 6)} · Devnet
-                </AppText>
+                <AppText variant="label">Destination wallet</AppText>
+                <TextInput
+                  value={destination}
+                  onChangeText={(value) => {
+                    setDestination(value.trim());
+                    setError('');
+                  }}
+                  placeholder="Solana address"
+                  placeholderTextColor={palette.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  selectionColor={palette.primary}
+                  style={{ color: palette.white, fontSize: 13, padding: 0, marginTop: 2 }}
+                />
               </View>
-              <View style={styles.connectedPill}>
-                <View style={styles.connectedDot} />
-                <AppText style={styles.connectedText}>CONNECTED</AppText>
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Paste address"
+                onPress={async () => {
+                  const text = await Clipboard.getStringAsync();
+                  if (text) setDestination(text.trim());
+                }}
+                style={styles.connectedPill}
+              >
+                <AppText style={styles.connectedText}>PASTE</AppText>
+              </Pressable>
             </View>
 
             {error ? (
@@ -298,12 +354,14 @@ export function WithdrawScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Confirm withdrawal"
-              onPress={submit}
-              disabled={amount <= 0}
-              style={[styles.submit, amount <= 0 && styles.submitDisabled]}
+              onPress={() => void submit()}
+              disabled={amount <= 0 || submitting}
+              style={[styles.submit, (amount <= 0 || submitting) && styles.submitDisabled]}
             >
               <AppText style={styles.submitText}>
-                Withdraw {amount > 0 ? formatUsd(amount) : ''}
+                {submitting
+                  ? 'Signing & landing via Jupiter…'
+                  : `Withdraw ${amount > 0 ? formatUsd(amount) : ''}`}
               </AppText>
               <ArrowUp width={19} height={19} color={palette.white} strokeWidth={2.2} />
             </Pressable>
@@ -311,7 +369,7 @@ export function WithdrawScreen() {
             <View style={styles.noteRow}>
               <Check width={13} height={13} color={palette.green} strokeWidth={2} />
               <AppText variant="micro" color="textTertiary">
-                Instant settlement · no withdrawal fee
+                USDC on Solana mainnet · 0.001 SOL Jupiter landing tip
               </AppText>
             </View>
           </View>

@@ -2,8 +2,8 @@ import { useRouter } from 'expo-router';
 import {
   Bell,
   ChatBubble,
+  Globe,
   InfoCircle,
-  Key,
   LogOut,
   NavArrowLeft,
   NavArrowRight,
@@ -136,13 +136,7 @@ export function ManageScreen() {
           icon={<User width={21} height={21} color={palette.white} strokeWidth={1.7} />}
           label="Edit profile"
           showChevron
-          onPress={() => showToast('Edit profile')}
-        />
-        <ManageRow
-          icon={<Key width={21} height={21} color={palette.white} strokeWidth={1.7} />}
-          label="Recovery phrase"
-          showChevron
-          onPress={() => router.push('/(app)/backup' as never)}
+          onPress={() => router.push('/(app)/edit-profile' as never)}
         />
         <ManageToggleRow
           icon={<Bell width={21} height={21} color={palette.white} strokeWidth={1.7} />}
@@ -154,7 +148,14 @@ export function ManageScreen() {
           icon={<ShieldCheck width={21} height={21} color={palette.white} strokeWidth={1.7} />}
           label="Security & privacy"
           showChevron
-          onPress={() => showToast('Keys secured on device')}
+          onPress={() => router.push('/(app)/settings/security' as never)}
+        />
+        <ManageRow
+          icon={<Globe width={21} height={21} color={palette.white} strokeWidth={1.7} />}
+          label="Network"
+          subtitle="Solana Mainnet Beta"
+          showChevron
+          onPress={() => router.push('/(app)/settings/networks' as never)}
         />
 
         <View style={styles.divider} />
@@ -165,18 +166,19 @@ export function ManageScreen() {
           icon={<InfoCircle width={21} height={21} color={palette.white} strokeWidth={1.7} />}
           label="About Next"
           subtitle="v1.0.0"
-          showChevron
           onPress={() => showToast('Next v1.0.0')}
         />
         <ManageRow
           icon={<Page width={21} height={21} color={palette.white} strokeWidth={1.7} />}
           label="Request a feature"
-          onPress={() => showToast('Feature request')}
+          showChevron
+          onPress={() => router.push('/(app)/support?kind=feature' as never)}
         />
         <ManageRow
           icon={<ChatBubble width={21} height={21} color={palette.white} strokeWidth={1.7} />}
           label="Contact support"
-          onPress={() => showToast('Support')}
+          showChevron
+          onPress={() => router.push('/(app)/support?kind=support' as never)}
         />
 
         <View style={styles.divider} />

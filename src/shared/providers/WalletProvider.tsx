@@ -8,107 +8,39 @@ import {
   type ReactNode,
 } from 'react';
 
+import type { WalletToken } from '@/features/wallet/data/tokens';
 import type {
   PaperPosition,
   PaperSummary,
   PlacePredictionInput,
   WalletActivity,
 } from '@/features/wallet/domain/walletTypes';
+import {
+  executeJupiterPredictionTrade,
+  fetchJupiterPositions,
+} from '@/services/api/jupiterApi';
+import {
+  fetchHeliusSolBalance,
+  fetchWalletTokens,
+} from '@/services/api/tokenInfoApi';
 import { StorageKeys } from '@/services/storage/keys';
 import { kv } from '@/services/storage/mmkv';
 import {
-  fetchSolBalance,
+  ensureWalletOnce,
   getRecoveryPhrase,
   restoreWallet,
-  ensureWalletOnce,
 } from '@/services/wallet/walletService';
 
-const STARTING_CAPITAL = 10_542.15;
-
-const DEFAULT_POSITIONS: PaperPosition[] = [
-  {
-    id: 'demo-fed',
-    marketId: 'fed-december',
-    marketTitle: 'Fed decision in December?',
-    outcome: '25 bps cut',
-    side: 'YES',
-    amount: 850,
-    shares: 1197.18,
-    entryPrice: 71,
-    currentPrice: 89,
-    createdAt: Date.now() - 1000 * 60 * 60 * 7,
-    icon: 'politics',
-  },
-  {
-    id: 'demo-btc',
-    marketId: 'btc-100k',
-    marketTitle: 'Bitcoin above $100k on Friday?',
-    outcome: 'Yes',
-    side: 'YES',
-    amount: 500,
-    shares: 862.07,
-    entryPrice: 58,
-    currentPrice: 64,
-    createdAt: Date.now() - 1000 * 60 * 60 * 21,
-    icon: 'bitcoin',
-  },
-  {
-    id: 'demo-ossoff',
-    marketId: 'dem-nominee-2028',
-    marketTitle: 'Democratic nominee 2028',
-    outcome: 'Jon Ossoff',
-    side: 'YES',
-    amount: 320,
-    shares: 1454.55,
-    entryPrice: 22,
-    currentPrice: 26,
-    createdAt: Date.now() - 1000 * 60 * 60 * 52,
-    icon: 'politics',
-  },
-];
-
-const DEFAULT_ACTIVITY: WalletActivity[] = [
-  {
-    id: 'demo-act-1',
-    kind: 'prediction',
-    title: 'Prediction filled',
-    subtitle: 'Fed decision in December? · 25 bps cut',
-    amount: -850,
-    createdAt: Date.now() - 1000 * 60 * 60 * 7,
-  },
-  {
-    id: 'demo-act-2',
-    kind: 'copy',
-    title: 'Copy trade profit',
-    subtitle: 'Mirrored @frank · BTC 5m up',
-    amount: 486.2,
-    createdAt: Date.now() - 1000 * 60 * 60 * 16,
-  },
-  {
-    id: 'demo-act-3',
-    kind: 'reward',
-    title: 'Weekly leaderboard reward',
-    subtitle: 'Rank #67 · Top 4% of traders',
-    amount: 250,
-    createdAt: Date.now() - 1000 * 60 * 60 * 46,
-  },
-  {
-    id: 'demo-act-4',
-    kind: 'withdraw',
-    title: 'Withdrawal complete',
-    subtitle: 'To HeYq9R…jACfbp',
-    amount: -300,
-    createdAt: Date.now() - 1000 * 60 * 60 * 74,
-  },
-];
-
-type PredictionResult = { ok: true } | { ok: false; error: string };
+type PredictionResult = { ok: true; signature?: string } | { ok: false; error: string };
 
 type WalletContextValue = {
   ready: boolean;
   address: string;
   isNewWallet: boolean;
   solBalance: number;
+  usdcBalance: number;
+  tokens: WalletToken[];
+  walletError: string | null;
   isRefreshing: boolean;
   refreshSolBalance: () => Promise<void>;
   cash: number;
@@ -116,8 +48,7 @@ type WalletContextValue = {
   activities: WalletActivity[];
   summary: PaperSummary;
   copiedTraders: string[];
-  placePrediction: (input: PlacePredictionInput) => PredictionResult;
-  withdraw: (amount: number) => PredictionResult;
+  placeLivePrediction: (input: PlacePredictionInput) => Promise<PredictionResult>;
   toggleCopiedTrader: (traderId: string) => void;
   getRecoveryPhrase: () => Promise<string | null>;
   restoreFromMnemonic: (mnemonic: string) => Promise<void>;
@@ -144,19 +75,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState('');
   const [isNewWallet, setIsNewWallet] = useState(false);
   const [solBalance, setSolBalance] = useState(0);
+  const [usdcBalance, setUsdcBalance] = useState(0);
+  const [tokens, setTokens] = useState<WalletToken[]>([]);
+  const [positions, setPositions] = useState<PaperPosition[]>([]);
+  const [activities, setActivities] = useState<WalletActivity[]>([]);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const [cash, setCash] = useState<number>(() =>
-    kv.getNumber(StorageKeys.paperBalance) ?? 10_485.1
-  );
-  const [positions, setPositions] = useState<PaperPosition[]>(() =>
-    readJson(StorageKeys.paperPositions, DEFAULT_POSITIONS)
-  );
-  const [activities, setActivities] = useState<WalletActivity[]>(() =>
-    readJson(StorageKeys.activity, DEFAULT_ACTIVITY)
-  );
   const [copiedTraders, setCopiedTraders] = useState<string[]>(() =>
-    readJson<string[]>(StorageKeys.copiedTraders, ['frank', 'empt'])
+    readJson<string[]>(StorageKeys.copiedTraders, []),
   );
 
   useEffect(() => {
@@ -180,143 +106,161 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    kv.set(StorageKeys.paperBalance, cash);
-  }, [cash]);
-
-  useEffect(() => {
-    kv.set(StorageKeys.paperPositions, JSON.stringify(positions));
-  }, [positions]);
-
-  useEffect(() => {
-    kv.set(StorageKeys.activity, JSON.stringify(activities));
-  }, [activities]);
-
-  useEffect(() => {
     kv.set(StorageKeys.copiedTraders, JSON.stringify(copiedTraders));
   }, [copiedTraders]);
 
   const refreshSolBalance = useCallback(async () => {
     if (!address) return;
     setIsRefreshing(true);
-    try {
-      const balance = await fetchSolBalance(address);
-      setSolBalance(balance);
-    } catch {
-      // Network failures should not block the wallet UI.
-    } finally {
-      setIsRefreshing(false);
+    const errors: string[] = [];
+
+    const [solResult, tokensResult, positionsResult] = await Promise.allSettled([
+      fetchHeliusSolBalance(address),
+      fetchWalletTokens(address),
+      fetchJupiterPositions(address),
+    ]);
+
+    if (solResult.status === 'fulfilled') {
+      setSolBalance(solResult.value);
+    } else {
+      const msg =
+        solResult.reason instanceof Error
+          ? solResult.reason.message
+          : 'Failed to load SOL balance';
+      console.error('[wallet] SOL balance error:', solResult.reason);
+      errors.push(`SOL balance: ${msg}`);
     }
+
+    if (tokensResult.status === 'fulfilled') {
+      setTokens(tokensResult.value);
+      const usdc = tokensResult.value.find((t) => t.symbol.toUpperCase() === 'USDC');
+      setUsdcBalance(usdc?.amount ?? 0);
+    } else {
+      const msg =
+        tokensResult.reason instanceof Error
+          ? tokensResult.reason.message
+          : 'Failed to load wallet tokens';
+      console.error('[wallet] Token Info API error:', tokensResult.reason);
+      errors.push(`Tokens: ${msg}`);
+    }
+
+    if (positionsResult.status === 'fulfilled') {
+      setPositions(positionsResult.value);
+    } else {
+      const msg =
+        positionsResult.reason instanceof Error
+          ? positionsResult.reason.message
+          : 'Failed to load Jupiter positions';
+      console.error('[wallet] Jupiter positions error:', positionsResult.reason);
+      errors.push(`Positions: ${msg}`);
+    }
+
+    setWalletError(errors.length > 0 ? errors.join(' · ') : null);
+    setIsRefreshing(false);
   }, [address]);
 
   useEffect(() => {
     if (!address) return;
-    // Defer until after paint so the provider's first commit stays synchronous.
     const timeout = setTimeout(() => {
       void refreshSolBalance();
     }, 0);
     return () => clearTimeout(timeout);
   }, [address, refreshSolBalance]);
 
+  const tokensValue = useMemo(
+    () => tokens.reduce((total, token) => total + token.value, 0),
+    [tokens],
+  );
+
   const positionsValue = useMemo(
     () =>
       positions.reduce(
         (total, position) =>
           total + position.shares * (position.currentPrice / 100),
-        0
+        0,
       ),
-    [positions]
+    [positions],
   );
 
-  const totalValue = cash + positionsValue;
+  const positionsCostBasis = useMemo(
+    () => positions.reduce((total, position) => total + position.amount, 0),
+    [positions],
+  );
+
+  const totalValue = tokensValue + positionsValue;
+  const totalReturnPercent =
+    positionsCostBasis > 0
+      ? ((positionsValue - positionsCostBasis) / positionsCostBasis) * 100
+      : 0;
 
   const summary = useMemo<PaperSummary>(
     () => ({
-      cash,
+      cash: usdcBalance,
       positionsValue,
       totalValue,
-      totalReturnPercent: ((totalValue - STARTING_CAPITAL) / STARTING_CAPITAL) * 100,
+      totalReturnPercent,
       openPositions: positions.length,
     }),
-    [cash, positions.length, positionsValue, totalValue]
+    [positions.length, positionsValue, totalReturnPercent, totalValue, usdcBalance],
   );
 
-  const placePrediction = useCallback(
-    (input: PlacePredictionInput): PredictionResult => {
-      if (!Number.isFinite(input.amount) || input.amount <= 0) {
-        return { ok: false, error: 'Enter an amount greater than zero.' };
+  const placeLivePrediction = useCallback(
+    async (input: PlacePredictionInput): Promise<PredictionResult> => {
+      if (!address) {
+        return { ok: false, error: 'Wallet is not ready yet.' };
       }
-      if (input.amount > cash) {
-        return { ok: false, error: 'Not enough play balance.' };
+      if (!Number.isFinite(input.amount) || input.amount < 5) {
+        return {
+          ok: false,
+          error: 'Jupiter Prediction Markets require a $5 minimum order.',
+        };
       }
-
-      const price = Math.min(99, Math.max(1, input.price));
-      const shares = input.amount / (price / 100);
-
-      const position: PaperPosition = {
-        id: makeId('pos'),
-        marketId: input.marketId,
-        marketTitle: input.marketTitle,
-        outcome: input.outcome,
-        side: input.side,
-        amount: input.amount,
-        shares,
-        entryPrice: price,
-        currentPrice: price,
-        createdAt: Date.now(),
-        icon: input.icon,
-      };
-
-      setCash((current) => current - input.amount);
-      setPositions((current) => [position, ...current]);
-      setActivities((current) => [
-        {
-          id: makeId('act'),
-          kind: 'prediction',
-          title: 'Prediction placed',
-          subtitle: `${input.marketTitle} · ${input.outcome}`,
-          amount: -input.amount,
-          createdAt: Date.now(),
-        },
-        ...current,
-      ]);
-
-      return { ok: true };
+      if (input.amount > usdcBalance) {
+        return {
+          ok: false,
+          error: 'Not enough USDC in your Solana wallet.',
+        };
+      }
+      try {
+        const result = await executeJupiterPredictionTrade({
+          ownerPubkey: address,
+          marketId: input.marketId,
+          isYes: input.side === 'YES',
+          amountUsd: input.amount,
+        });
+        if (result.status !== 'Success') {
+          return {
+            ok: false,
+            error: result.error ?? 'Jupiter order execution failed.',
+          };
+        }
+        setActivities((current) => [
+          {
+            id: result.signature ?? makeId('act'),
+            kind: 'prediction',
+            title: 'On-chain prediction filled',
+            subtitle: `${input.marketTitle} · ${input.outcome}`,
+            amount: -input.amount,
+            createdAt: Date.now(),
+          },
+          ...current,
+        ]);
+        void refreshSolBalance();
+        return { ok: true, signature: result.signature ?? undefined };
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to execute Jupiter trade.';
+        return { ok: false, error: message };
+      }
     },
-    [cash]
-  );
-
-  const withdraw = useCallback(
-    (amount: number): PredictionResult => {
-      if (!Number.isFinite(amount) || amount <= 0) {
-        return { ok: false, error: 'Enter an amount greater than zero.' };
-      }
-      if (amount > cash) {
-        return { ok: false, error: 'That amount is above your available balance.' };
-      }
-
-      setCash((current) => current - amount);
-      setActivities((current) => [
-        {
-          id: makeId('act'),
-          kind: 'withdraw',
-          title: 'Withdrawal complete',
-          subtitle: `To ${address.slice(0, 6)}…${address.slice(-4)}`,
-          amount: -amount,
-          createdAt: Date.now(),
-        },
-        ...current,
-      ]);
-
-      return { ok: true };
-    },
-    [address, cash]
+    [address, refreshSolBalance, usdcBalance],
   );
 
   const toggleCopiedTrader = useCallback((traderId: string) => {
     setCopiedTraders((current) =>
       current.includes(traderId)
         ? current.filter((id) => id !== traderId)
-        : [...current, traderId]
+        : [...current, traderId],
     );
   }, []);
 
@@ -332,15 +276,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       address,
       isNewWallet,
       solBalance,
+      usdcBalance,
+      tokens,
+      walletError,
       isRefreshing,
       refreshSolBalance,
-      cash,
+      cash: usdcBalance,
       positions,
       activities,
       summary,
       copiedTraders,
-      placePrediction,
-      withdraw,
+      placeLivePrediction,
       toggleCopiedTrader,
       getRecoveryPhrase,
       restoreFromMnemonic,
@@ -350,18 +296,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       address,
       isNewWallet,
       solBalance,
+      usdcBalance,
+      tokens,
+      walletError,
       isRefreshing,
       refreshSolBalance,
-      cash,
       positions,
       activities,
       summary,
       copiedTraders,
-      placePrediction,
-      withdraw,
+      placeLivePrediction,
       toggleCopiedTrader,
       restoreFromMnemonic,
-    ]
+    ],
   );
 
   return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;

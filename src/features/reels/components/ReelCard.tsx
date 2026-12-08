@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,7 +17,7 @@ import {
   Plus,
   ShareIos,
 } from 'iconoir-react-native';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, Share, StyleSheet, View } from 'react-native';
 
 import { useTabBarHeight } from '@/design/components/AppTabBar';
@@ -25,51 +26,146 @@ import { Avatar } from '@/design/components/Avatar';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
-import { formatCompact } from '@/shared/utils/format';
+import {
+  followCreatorApi,
+  likeVideoApi,
+  unfollowCreatorApi,
+  unlikeVideoApi,
+} from '@/services/api/socialApi';
 import { useToast } from '@/shared/providers/ToastProvider';
+import { useWallet } from '@/shared/providers/WalletProvider';
+import { formatCompact } from '@/shared/utils/format';
 
 type ReelCardProps = {
   reel: Reel;
   height: number;
+  isActive?: boolean;
   onOpenComments: (reel: Reel) => void;
 };
 
-export function ReelCard({ reel, height, onOpenComments }: ReelCardProps) {
+export function ReelCard({
+  reel,
+  height,
+  isActive = false,
+  onOpenComments,
+}: ReelCardProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const { address } = useWallet();
   const tabBarHeight = useTabBarHeight();
-  const [liked, setLiked] = useState(false);
+
+  const [liked, setLiked] = useState(Boolean(reel.liked));
+  const [likeCount, setLikeCount] = useState(reel.likes);
   const [saved, setSaved] = useState(false);
-  const [following, setFollowing] = useState(false);
+  const [following, setFollowing] = useState(Boolean(reel.following));
+  const [userPaused, setUserPaused] = useState(false);
 
-  const likeCount = reel.likes + (liked ? 1 : 0);
+  const player = useVideoPlayer(reel.videoUrl ?? '', (instance) => {
+    instance.loop = true;
+  });
 
-  const openTrade = () => {
+  useEffect(() => {
+    if (!reel.videoUrl) return;
+    if (isActive && !userPaused) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [isActive, player, reel.videoUrl, userPaused]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (!reel.videoUrl) return;
+    setUserPaused((prev) => !prev);
+  }, [reel.videoUrl]);
+
+  // Optimistic Like / Unlike with automatic rollback on failure
+  const handleToggleLike = useCallback(() => {
+    const prevLiked = liked;
+    const prevCount = likeCount;
+    const nextLiked = !prevLiked;
+
+    setLiked(nextLiked);
+    setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+
+    const req = nextLiked
+      ? likeVideoApi(reel.id, address)
+      : unlikeVideoApi(reel.id, address);
+
+    req
+      .then((res) => {
+        setLiked(res.liked);
+        setLikeCount(res.likeCount);
+      })
+      .catch((err: unknown) => {
+        console.error('[reel] Like toggle failed, rolling back:', err);
+        setLiked(prevLiked);
+        setLikeCount(prevCount);
+        showToast(err instanceof Error ? err.message : 'Could not update like');
+      });
+  }, [address, likeCount, liked, reel.id, showToast]);
+
+  // Optimistic Follow / Unfollow with automatic rollback on failure
+  const handleToggleFollow = useCallback(() => {
+    const prevFollowing = following;
+    const nextFollowing = !prevFollowing;
+
+    setFollowing(nextFollowing);
+    showToast(
+      nextFollowing ? `Following @${reel.author.handle}` : `Unfollowed @${reel.author.handle}`,
+    );
+
+    const req = nextFollowing
+      ? followCreatorApi(reel.author.handle, address)
+      : unfollowCreatorApi(reel.author.handle, address);
+
+    req
+      .then((res) => {
+        setFollowing(res.following);
+      })
+      .catch((err: unknown) => {
+        console.error('[reel] Follow toggle failed, rolling back:', err);
+        setFollowing(prevFollowing);
+        showToast(err instanceof Error ? err.message : 'Could not update follow');
+      });
+  }, [address, following, reel.author.handle, showToast]);
+
+  const openTrade = useCallback(() => {
     router.push({
       pathname: '/(app)/market/[id]',
       params: { id: reel.trade.marketId },
     } as never);
-  };
+  }, [reel.trade.marketId, router]);
 
-  const openCreatorProfile = () => {
+  const openCreatorProfile = useCallback(() => {
     router.push({
       pathname: '/(app)/user/[handle]',
       params: { handle: reel.author.handle },
     } as never);
-  };
+  }, [reel.author.handle, router]);
 
   return (
     <View style={[styles.card, { height }]}>
-      <Image
-        source={reel.image}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        transition={260}
-      />
+      <Pressable style={StyleSheet.absoluteFill} onPress={handleTogglePlay}>
+        <Image
+          source={reel.image}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={260}
+        />
+        {reel.videoUrl ? (
+          <VideoView
+            player={player}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            nativeControls={false}
+          />
+        ) : null}
+      </Pressable>
       <LinearGradient
         colors={['rgba(0,0,0,0.64)', 'rgba(0,0,0,0.04)', 'rgba(0,0,0,0.10)', 'rgba(0,0,0,0.94)']}
         locations={[0, 0.22, 0.48, 1]}
         style={StyleSheet.absoluteFill}
+        pointerEvents="none"
       />
 
       {/* Right action rail */}
@@ -85,10 +181,7 @@ export function ReelCard({ reel, height, onOpenComments }: ReelCardProps) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={following ? 'Following creator' : 'Follow creator'}
-            onPress={() => {
-              setFollowing((current) => !current);
-              showToast(following ? 'Creator unfollowed' : `Following @${reel.author.handle}`);
-            }}
+            onPress={handleToggleFollow}
             style={[styles.followButton, following && styles.followingButton]}
           >
             {following ? (
@@ -102,7 +195,7 @@ export function ReelCard({ reel, height, onOpenComments }: ReelCardProps) {
         <ReelAction
           label={formatCompact(likeCount)}
           accessibilityLabel="Like this reel"
-          onPress={() => setLiked((current) => !current)}
+          onPress={handleToggleLike}
         >
           {liked ? (
             <HeartSolid width={27} height={27} color={palette.red} fill={palette.red} />

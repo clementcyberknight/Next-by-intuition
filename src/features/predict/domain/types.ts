@@ -6,18 +6,24 @@ export type MarketOutcome = {
   id: string;
   label: string;
   price: number;
+  noPrice?: number;
+  volume?: number;
 };
 
 export type Market = {
   id: string;
+  eventId?: string;
   title: string;
   description?: string;
+  imageUrl?: string | null;
+  provider?: string;
   category: MarketCategory;
   glyph: MarketGlyph;
   accent: string;
   volume: number;
   traders: number;
   closes: string;
+  closeTimestamp?: number;
   live?: boolean;
   liveTimer?: string;
   frequency: string;

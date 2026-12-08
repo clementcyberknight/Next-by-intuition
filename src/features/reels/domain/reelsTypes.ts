@@ -18,11 +18,14 @@ export type ReelTrade = {
 
 export type Reel = {
   id: string;
+  videoUrl?: string;
   image: ImageSource;
   author: ReelAuthor;
   caption: string;
   tags: string[];
   likes: number;
+  liked?: boolean;
+  following?: boolean;
   comments: number;
   shares: number;
   saves: number;

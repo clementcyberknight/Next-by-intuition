@@ -1,7 +1,15 @@
 import { FlashList } from '@shopify/flash-list';
-import { Search } from 'iconoir-react-native';
-import { useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Search, Xmark } from 'iconoir-react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
@@ -10,95 +18,225 @@ import { Fonts } from '@/design/foundations/fonts';
 import { CategoryTabs } from '@/features/predict/components/CategoryTabs';
 import { LiveMarketCard } from '@/features/predict/components/LiveMarketCard';
 import { MarketCard } from '@/features/predict/components/MarketCard';
-import {
-  FEATURED_MARKET_IDS,
-  MARKET_CATEGORIES,
-  MARKETS,
-  getFeaturedMarkets,
-} from '@/features/predict/data/markets';
-import type { MarketCategory } from '@/features/predict/domain/types';
+import { MARKET_CATEGORIES } from '@/features/predict/data/markets';
+import type { Market, MarketCategory } from '@/features/predict/domain/types';
+import { fetchJupiterMarkets } from '@/services/api/jupiterApi';
+import { searchJupiterMarkets } from '@/services/api/uploadApi';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
-import { useToast } from '@/shared/providers/ToastProvider';
+
+type MarketsState = {
+  items: Market[];
+  loading: boolean;
+  error: string | null;
+};
+
+const keyExtractor = (item: Market) => item.id;
+const renderMarketItem = ({ item }: { item: Market }) => <MarketCard market={item} />;
+const ItemSeparator = () => <View style={styles.separator} />;
+const ListFooter = () => (
+  <View style={styles.footer}>
+    <AppText style={styles.footerText}>Odds move. Intuition compounds.</AppText>
+  </View>
+);
 
 export function PredictScreen() {
-  const { showToast } = useToast();
   const [category, setCategory] = useState<MarketCategory>('Live');
-  const { refreshing, onRefresh } = usePullToRefresh();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [state, setState] = useState<MarketsState>({
+    items: [],
+    loading: true,
+    error: null,
+  });
 
-  const featured = useMemo(() => getFeaturedMarkets(), []);
+  useEffect(() => {
+    let active = true;
+    const trimmed = searchQuery.trim();
+    const timer = setTimeout(() => {
+      const loader = trimmed
+        ? searchJupiterMarkets(trimmed)
+        : fetchJupiterMarkets({ filter: 'trending', limit: 25 });
+
+      loader
+        .then((fetched) => {
+          if (!active) return;
+          setState({ items: fetched, loading: false, error: null });
+        })
+        .catch((err: unknown) => {
+          const message =
+            err instanceof Error ? err.message : 'Unable to load Jupiter prediction markets.';
+          console.error('[predict] Failed to load Jupiter markets:', err);
+          if (!active) return;
+          setState((prev) => ({ items: prev.items, loading: false, error: message }));
+        });
+    }, trimmed ? 300 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [reloadTick, searchQuery]);
+
+  const loadMarkets = useCallback(async () => {
+    setReloadTick((t) => t + 1);
+  }, []);
+
+  const { refreshing, onRefresh } = usePullToRefresh(loadMarkets);
+
+  const handleSeeAllLive = useCallback(() => {
+    setCategory('Live');
+  }, []);
+
+  const featured = useMemo(() => state.items.slice(0, 5), [state.items]);
+
   const markets = useMemo(() => {
-    const withoutFeatured = MARKETS.filter(
-      (market) => !FEATURED_MARKET_IDS.includes(market.id)
-    );
-    if (category === 'Live') return withoutFeatured;
-    return MARKETS.filter((market) => market.category === category);
-  }, [category]);
+    if (category === 'Live') return state.items;
+    return state.items.filter((market) => market.category === category);
+  }, [category, state.items]);
 
-  const header = (
-    <View style={styles.header}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Search markets"
-        onPress={() => showToast('Search markets, people, tickers')}
-        style={styles.search}
-      >
-        <Search width={19} height={19} color={palette.textTertiary} strokeWidth={1.8} />
-        <AppText variant="body" color="textTertiary" style={styles.searchText}>
-          Search markets, people, tickers
-        </AppText>
-      </Pressable>
+  const header = useMemo(
+    () => (
+      <View style={styles.header}>
+        <View style={styles.search}>
+          <Search width={19} height={19} color={palette.textTertiary} strokeWidth={1.8} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search live Jupiter markets…"
+            placeholderTextColor={palette.textTertiary}
+            style={styles.searchInput}
+            selectionColor={palette.primary}
+            autoCorrect={false}
+          />
+          {searchQuery.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              onPress={() => setSearchQuery('')}
+            >
+              <Xmark width={17} height={17} color={palette.textTertiary} strokeWidth={2} />
+            </Pressable>
+          ) : null}
+        </View>
 
-      <CategoryTabs
-        categories={MARKET_CATEGORIES}
-        active={category}
-        onChange={setCategory}
-      />
+        <CategoryTabs
+          categories={MARKET_CATEGORIES}
+          active={category}
+          onChange={setCategory}
+        />
 
-      <View style={styles.sectionHead}>
-        <View style={styles.sectionTitleRow}>
-          <AppText variant="subtitle">Live now</AppText>
-          <View style={styles.counter}>
-            <AppText style={styles.counterText}>{featured.length}</AppText>
+        {state.error ? (
+          <View style={styles.errorBanner}>
+            <AppText variant="caption" color="danger" style={styles.errorText}>
+              {state.error}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading Jupiter markets"
+              onPress={() => void loadMarkets()}
+              style={styles.retryBtn}
+            >
+              <AppText variant="caption" color="white">
+                Retry
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {featured.length > 0 ? (
+          <>
+            <View style={styles.sectionHead}>
+              <View style={styles.sectionTitleRow}>
+                <AppText variant="subtitle">Live now</AppText>
+                <View style={styles.counter}>
+                  <AppText style={styles.counterText}>{featured.length}</AppText>
+                </View>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See all live markets"
+                onPress={handleSeeAllLive}
+              >
+                <AppText variant="caption" color="textTertiary">
+                  See all
+                </AppText>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.featuredList}
+              style={styles.featuredRail}
+            >
+              {featured.map((item) => (
+                <LiveMarketCard key={item.id} market={item} />
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
+
+        <View style={styles.trendingHead}>
+          <View style={styles.trendingCopy}>
+            <AppText variant="subtitle">Trending markets</AppText>
           </View>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="See all live markets"
-          onPress={() => setCategory('Live')}
-        >
-          <AppText variant="caption" color="textTertiary">
-            See all
-          </AppText>
-        </Pressable>
       </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.featuredList}
-        style={styles.featuredRail}
-      >
-        {featured.map((item) => (
-          <LiveMarketCard key={item.id} market={item} />
-        ))}
-      </ScrollView>
-
-      <View style={styles.trendingHead}>
-        <View style={styles.trendingCopy}>
-          <AppText variant="subtitle">Trending markets</AppText>
-        </View>
-      </View>
-    </View>
+    ),
+    [category, featured, handleSeeAllLive, loadMarkets, searchQuery, state.error],
   );
+
+  const emptyComponent = useMemo(() => {
+    if (state.loading) {
+      return (
+        <View style={styles.empty}>
+          <ActivityIndicator color={palette.primary} />
+          <AppText variant="caption" color="textSecondary">
+            Loading Jupiter prediction markets…
+          </AppText>
+        </View>
+      );
+    }
+
+    if (state.error) {
+      return (
+        <View style={styles.empty}>
+          <AppText variant="heading">Couldn&apos;t load markets</AppText>
+          <AppText variant="body" color="textSecondary" align="center">
+            {state.error}
+          </AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+            onPress={() => void loadMarkets()}
+            style={styles.retryBtnLarge}
+          >
+            <AppText variant="label" color="white">
+              Try again
+            </AppText>
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.empty}>
+        <AppText variant="heading">Quiet in {category}.</AppText>
+        <AppText variant="body" color="textSecondary" align="center">
+          New markets open all day. Check back soon or explore another category.
+        </AppText>
+      </View>
+    );
+  }, [category, loadMarkets, state.error, state.loading]);
 
   return (
     <AppScreen edges={['top']} style={styles.screen}>
       <FlashList
         data={markets}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <MarketCard market={item} />}
+        keyExtractor={keyExtractor}
+        renderItem={renderMarketItem}
         ListHeaderComponent={header}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ItemSeparatorComponent={ItemSeparator}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
         refreshControl={
@@ -110,19 +248,8 @@ export function PredictScreen() {
             progressBackgroundColor={palette.surface}
           />
         }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <AppText variant="heading">Quiet in {category}.</AppText>
-            <AppText variant="body" color="textSecondary" align="center">
-              New markets open all day. Check back soon or explore another category.
-            </AppText>
-          </View>
-        }
-        ListFooterComponent={
-          <View style={styles.footer}>
-            <AppText style={styles.footerText}>Odds move. Intuition compounds.</AppText>
-          </View>
-        }
+        ListEmptyComponent={emptyComponent}
+        ListFooterComponent={ListFooter}
       />
     </AppScreen>
   );
@@ -153,9 +280,40 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     gap: 10,
   },
-  searchText: {
+  searchInput: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 14,
+    fontFamily: Fonts.regular,
+    color: palette.white,
+    padding: 0,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: palette.redMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 97, 114, 0.28)',
+  },
+  errorText: {
+    flex: 1,
+  },
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  retryBtnLarge: {
+    marginTop: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: palette.primary,
   },
   sectionHead: {
     flexDirection: 'row',

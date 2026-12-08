@@ -59,6 +59,20 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Next to record reels with your camera.",
+          "microphonePermission": "Allow Next to record audio for your reels.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Next to select videos from your library."
+        }
+      ],
       "./plugins/withShortCmakeObjectPath",
       [
         "expo-font",

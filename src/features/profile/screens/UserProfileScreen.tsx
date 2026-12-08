@@ -2,8 +2,9 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Calendar, NavArrowLeft, PlaySolid, ShareIos } from 'iconoir-react-native';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,48 +18,104 @@ import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
-import { TRADERS } from '@/features/leaderboard/data/traders';
-import { REELS } from '@/features/reels/data/reels';
-import { ReelImages } from '@/shared/data/images';
+import {
+  FollowListModal,
+  type FollowListTab,
+} from '@/features/profile/components/FollowListModal';
+import {
+  fetchUserProfileByHandle,
+  type BackendProfile,
+} from '@/services/api/profileApi';
+import { followCreatorApi, unfollowCreatorApi } from '@/services/api/socialApi';
+import { AvatarImages } from '@/shared/data/images';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
 import { useToast } from '@/shared/providers/ToastProvider';
-import { formatCompact, formatUsd } from '@/shared/utils/format';
+import { useWallet } from '@/shared/providers/WalletProvider';
+import { formatCompact } from '@/shared/utils/format';
 
 export function UserProfileScreen() {
   const router = useRouter();
   const { handle } = useLocalSearchParams<{ handle?: string }>();
   const { showToast } = useToast();
+  const { address } = useWallet();
   const { width } = useWindowDimensions();
+
+  const normalizedHandle = (Array.isArray(handle) ? handle[0] : handle ?? '').replace(/^@/, '');
+  const [user, setUser] = useState<BackendProfile | null>(null);
+  const [creatorVideos, setCreatorVideos] = useState<
+    { id: string; thumbnail: { uri: string }; views: string }[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
-  const { refreshing, onRefresh } = usePullToRefresh();
+  const [followerCount, setFollowerCount] = useState(0);
+  const [followModal, setFollowModal] = useState<FollowListTab | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
-  const normalizedHandle = Array.isArray(handle) ? handle[0] : handle;
-  const reel = REELS.find((item) => item.author.handle === normalizedHandle) ?? REELS[0];
-  const trader = TRADERS.find((item) => item.handle === reel.author.handle);
+  useEffect(() => {
+    if (!normalizedHandle) return;
+    let active = true;
+    fetchUserProfileByHandle(normalizedHandle)
+      .then((view) => {
+        if (!active) return;
+        setUser(view.user);
+        setFollowing(Boolean(view.user.isFollowing));
+        setFollowerCount(view.user.followerCount);
+        setCreatorVideos(
+          (view.videos?.items ?? []).map((item) => ({
+            id: item.video.id,
+            thumbnail: { uri: item.video.thumbnailUrl ?? item.video.videoUrl },
+            views: formatCompact(item.video.viewCount),
+          })),
+        );
+        setLoading(false);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Unable to load user profile.';
+        console.error('[user-profile] Failed to load profile:', err);
+        if (!active) return;
+        setLoading(false);
+        setError(msg);
+      });
+    return () => {
+      active = false;
+    };
+  }, [normalizedHandle, reloadTick]);
 
-  const displayHandle = `@${reel.author.handle}`;
-  const followers = reel.author.followers;
-  const volUsd = trader ? trader.pnl * 2.4 : 84_200;
-  const pnlUsd = trader ? trader.pnl : 18_400;
-  const bio = trader?.bio ?? reel.caption;
+  const handleRefresh = useCallback(async () => {
+    setReloadTick((t) => t + 1);
+  }, []);
+  const { refreshing, onRefresh } = usePullToRefresh(handleRefresh);
 
-  const creatorVideos = [
-    { id: `${reel.id}-1`, thumbnail: reel.image, views: formatCompact(reel.likes * 3) },
-    { id: `${reel.id}-2`, thumbnail: ReelImages.city, views: '11.4K' },
-    { id: `${reel.id}-3`, thumbnail: ReelImages.night, views: '8.2K' },
-    { id: `${reel.id}-4`, thumbnail: ReelImages.desk, views: '5.9K' },
-  ];
-
+  const displayHandle = `@${user?.username ?? normalizedHandle}`;
+  const bio = user?.bio ?? '';
   const tileWidth = Math.floor((width - 4) / 3);
   const tileHeight = Math.round(tileWidth * 1.42);
 
-  const handleToggleFollow = () => {
-    setFollowing((prev) => {
-      const next = !prev;
-      showToast(next ? `Following ${displayHandle}` : `Unfollowed ${displayHandle}`);
-      return next;
+  // Optimistic Follow / Unfollow with rollback
+  const handleToggleFollow = useCallback(() => {
+    const targetUsername = user?.username ?? normalizedHandle;
+    if (!targetUsername) return;
+    const prevFollowing = following;
+    const prevCount = followerCount;
+    const nextFollowing = !prevFollowing;
+
+    setFollowing(nextFollowing);
+    setFollowerCount(Math.max(0, prevCount + (nextFollowing ? 1 : -1)));
+    showToast(nextFollowing ? `Following ${displayHandle}` : `Unfollowed ${displayHandle}`);
+
+    const req = nextFollowing
+      ? followCreatorApi(targetUsername, address)
+      : unfollowCreatorApi(targetUsername, address);
+
+    req.catch((err: unknown) => {
+      console.error('[user-profile] Follow failed, rolling back:', err);
+      setFollowing(prevFollowing);
+      setFollowerCount(prevCount);
+      showToast(err instanceof Error ? err.message : 'Could not update follow');
     });
-  };
+  }, [address, displayHandle, followerCount, following, normalizedHandle, showToast, user?.username]);
 
   const handleShare = () => {
     void Share.share({
@@ -120,32 +177,54 @@ export function UserProfileScreen() {
 
         {/* Identity block */}
         <View style={styles.profileBlock}>
-          <Image source={reel.author.avatar} style={styles.avatar} contentFit="cover" />
+          {loading ? (
+            <ActivityIndicator color={palette.primary} style={{ marginVertical: 20 }} />
+          ) : error ? (
+            <AppText variant="caption" color="danger">
+              {error}
+            </AppText>
+          ) : null}
+
+          <Image
+            source={user?.avatarUrl ? { uri: user.avatarUrl } : AvatarImages.you}
+            style={styles.avatar}
+            contentFit="cover"
+          />
 
           <AppText style={styles.handle}>{displayHandle}</AppText>
 
           <View style={styles.statsRow}>
-            <View style={styles.statPair}>
-              <AppText style={styles.statNumber}>{followers}</AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View followers"
+              onPress={() => setFollowModal('followers')}
+              style={styles.statPair}
+            >
+              <AppText style={styles.statNumber}>{formatCompact(followerCount)}</AppText>
               <AppText style={styles.statLabel}>Followers</AppText>
-            </View>
-            <View style={styles.statPair}>
-              <AppText style={styles.statNumber}>{formatUsd(volUsd, { compact: true })}</AppText>
-              <AppText style={styles.statLabel}>Vol</AppText>
-            </View>
-            <View style={styles.statPair}>
-              <AppText style={[styles.statNumber, { color: '#27C840' }]}>
-                +{formatUsd(pnlUsd, { compact: true })}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View following"
+              onPress={() => setFollowModal('following')}
+              style={styles.statPair}
+            >
+              <AppText style={styles.statNumber}>
+                {formatCompact(user?.followingCount ?? 0)}
               </AppText>
-              <AppText style={styles.statLabel}>PnL</AppText>
+              <AppText style={styles.statLabel}>Following</AppText>
+            </Pressable>
+            <View style={styles.statPair}>
+              <AppText style={styles.statNumber}>{creatorVideos.length}</AppText>
+              <AppText style={styles.statLabel}>Videos</AppText>
             </View>
           </View>
 
-          <AppText style={styles.bio}>{bio}</AppText>
+          {bio ? <AppText style={styles.bio}>{bio}</AppText> : null}
 
           <View style={styles.joinedRow}>
             <Calendar width={15} height={15} color="rgba(255,255,255,0.48)" strokeWidth={1.8} />
-            <AppText style={styles.joinedText}>Joined May 2024</AppText>
+            <AppText style={styles.joinedText}>On Next</AppText>
           </View>
         </View>
 
@@ -183,6 +262,15 @@ export function UserProfileScreen() {
           ))}
         </View>
       </ScrollView>
+
+      {normalizedHandle ? (
+        <FollowListModal
+          visible={followModal !== null}
+          username={user?.username ?? normalizedHandle}
+          initialTab={followModal ?? 'followers'}
+          onClose={() => setFollowModal(null)}
+        />
+      ) : null}
     </AppScreen>
   );
 }

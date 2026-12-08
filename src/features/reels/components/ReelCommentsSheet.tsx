@@ -7,8 +7,9 @@ import {
   Send,
   Xmark,
 } from 'iconoir-react-native';
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   KeyboardAvoidingView,
   Modal,
@@ -24,7 +25,6 @@ import { AppText } from '@/design/components/AppText';
 import { Avatar } from '@/design/components/Avatar';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
-import { getCommentThreads } from '@/features/reels/data/comments';
 import { useSheetDismiss } from '@/features/reels/hooks/useSheetDismiss';
 import type {
   CommentReply,
@@ -32,24 +32,49 @@ import type {
   ReelComment,
 } from '@/features/reels/domain/commentTypes';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
-import { useToast } from '@/shared/providers/ToastProvider';
+import {
+  deleteCommentApi,
+  fetchCommentRepliesApi,
+  fetchVideoCommentsApi,
+  likeCommentApi,
+  mapBackendComment,
+  mapBackendReply,
+  postCommentApi,
+  unlikeCommentApi,
+} from '@/services/api/socialApi';
+import { StorageKeys } from '@/services/storage/keys';
+import { kv } from '@/services/storage/mmkv';
 import { AvatarImages } from '@/shared/data/images';
+import { useToast } from '@/shared/providers/ToastProvider';
+import { useWallet } from '@/shared/providers/WalletProvider';
 
 type ReelCommentsSheetProps = {
   reel: Reel;
   onClose: () => void;
 };
 
-const YOU: CommentUser = {
-  name: 'nova',
-  handle: 'nova.sol',
-  avatar: AvatarImages.you,
-};
+const commentKeyExtractor = (item: ReelComment) => item.id;
 
 export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
-  const [threads, setThreads] = useState<ReelComment[]>(() => getCommentThreads(reel.id));
+  const { address } = useWallet();
+
+  const currentUser = useMemo<CommentUser>(() => {
+    const savedName = kv.getString(StorageKeys.profileName);
+    const savedHandle = kv.getString(StorageKeys.profileHandle);
+    const shortAddr = address ? `${address.slice(0, 4)}…${address.slice(-4)}` : 'you';
+    return {
+      name: savedName || shortAddr,
+      handle: savedHandle || shortAddr,
+      avatar: AvatarImages.you,
+    };
+  }, [address]);
+
+  const [threads, setThreads] = useState<ReelComment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [replyTo, setReplyTo] = useState<{ commentId: string; handle: string } | null>(null);
   const [draft, setDraft] = useState('');
@@ -58,87 +83,291 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
   const hasNewline = draft.includes('\n');
   const { translateY, panHandlers } = useSheetDismiss(onClose);
 
+  useEffect(() => {
+    let active = true;
+    fetchVideoCommentsApi(reel.id, reel.author.handle)
+      .then((items) => {
+        if (!active) return;
+        setThreads(items);
+        setLoading(false);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Unable to load comments.';
+        console.error('[comments] Failed to fetch comments:', err);
+        if (!active) return;
+        setLoading(false);
+        setLoadError(msg);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reel.author.handle, reel.id, reloadTick]);
+
   const totalComments =
-    reel.comments + threads.reduce((count, thread) => count + (thread.replies?.length ?? 0), 0);
-  const visibleThreads =
-    sort === 'Top' ? threads : [...threads].reverse();
+    threads.length + threads.reduce((count, thread) => count + (thread.replies?.length ?? 0), 0);
+  const visibleThreads = useMemo(
+    () => (sort === 'Top' ? [...threads].sort((a, b) => b.likes - a.likes) : threads),
+    [sort, threads],
+  );
 
-  const toggleLike = (commentId: string) => {
-    setThreads((current) =>
-      current.map((thread) =>
-        thread.id === commentId
-          ? {
-              ...thread,
-              liked: !thread.liked,
-              likes: thread.likes + (thread.liked ? -1 : 1),
-            }
-          : thread
-      )
-    );
-  };
+  // Optimistic comment like / unlike with rollback
+  const toggleLike = useCallback(
+    (commentId: string) => {
+      const target = threads.find((t) => t.id === commentId);
+      if (!target || commentId.startsWith('temp-')) return;
+      const prevLiked = Boolean(target.liked);
+      const prevLikes = target.likes;
+      const nextLiked = !prevLiked;
 
-  const toggleReplyLike = (commentId: string, replyId: string) => {
-    setThreads((current) =>
-      current.map((thread) =>
-        thread.id === commentId
-          ? {
-              ...thread,
-              replies: thread.replies?.map((reply) =>
-                reply.id === replyId
-                  ? {
-                      ...reply,
-                      liked: !reply.liked,
-                      likes: reply.likes + (reply.liked ? -1 : 1),
-                    }
-                  : reply
+      setThreads((current) =>
+        current.map((thread) =>
+          thread.id === commentId
+            ? {
+                ...thread,
+                liked: nextLiked,
+                likes: Math.max(0, prevLikes + (nextLiked ? 1 : -1)),
+              }
+            : thread,
+        ),
+      );
+
+      const req = nextLiked
+        ? likeCommentApi(commentId, address)
+        : unlikeCommentApi(commentId, address);
+
+      req
+        .then((res) => {
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === commentId
+                ? { ...thread, liked: res.liked, likes: res.likeCount }
+                : thread,
+            ),
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[comments] Like failed, rolling back:', err);
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === commentId
+                ? { ...thread, liked: prevLiked, likes: prevLikes }
+                : thread,
+            ),
+          );
+          showToast(err instanceof Error ? err.message : 'Could not update like');
+        });
+    },
+    [address, showToast, threads],
+  );
+
+  // Optimistic reply like / unlike with rollback
+  const toggleReplyLike = useCallback(
+    (commentId: string, replyId: string) => {
+      const parent = threads.find((t) => t.id === commentId);
+      const target = parent?.replies?.find((r) => r.id === replyId);
+      if (!target || replyId.startsWith('temp-')) return;
+      const prevLiked = Boolean(target.liked);
+      const prevLikes = target.likes;
+      const nextLiked = !prevLiked;
+
+      setThreads((current) =>
+        current.map((thread) =>
+          thread.id === commentId
+            ? {
+                ...thread,
+                replies: thread.replies?.map((reply) =>
+                  reply.id === replyId
+                    ? {
+                        ...reply,
+                        liked: nextLiked,
+                        likes: Math.max(0, prevLikes + (nextLiked ? 1 : -1)),
+                      }
+                    : reply,
+                ),
+              }
+            : thread,
+        ),
+      );
+
+      const req = nextLiked
+        ? likeCommentApi(replyId, address)
+        : unlikeCommentApi(replyId, address);
+
+      req
+        .then((res) => {
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === commentId
+                ? {
+                    ...thread,
+                    replies: thread.replies?.map((reply) =>
+                      reply.id === replyId
+                        ? { ...reply, liked: res.liked, likes: res.likeCount }
+                        : reply,
+                    ),
+                  }
+                : thread,
+            ),
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[comments] Reply like failed, rolling back:', err);
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === commentId
+                ? {
+                    ...thread,
+                    replies: thread.replies?.map((reply) =>
+                      reply.id === replyId
+                        ? { ...reply, liked: prevLiked, likes: prevLikes }
+                        : reply,
+                    ),
+                  }
+                : thread,
+            ),
+          );
+          showToast(err instanceof Error ? err.message : 'Could not update like');
+        });
+    },
+    [address, showToast, threads],
+  );
+
+  const toggleExpanded = useCallback(
+    (commentId: string) => {
+      const willOpen = !expanded[commentId];
+      setExpanded((current) => ({ ...current, [commentId]: willOpen }));
+      if (willOpen && !commentId.startsWith('temp-')) {
+        fetchCommentRepliesApi(commentId, reel.author.handle)
+          .then((replies) => {
+            setThreads((current) =>
+              current.map((thread) =>
+                thread.id === commentId ? { ...thread, replies } : thread,
               ),
-            }
-          : thread
-      )
-    );
-  };
+            );
+          })
+          .catch((err: unknown) => {
+            console.error('[comments] Load replies failed:', err);
+          });
+      }
+    },
+    [expanded, reel.author.handle],
+  );
 
-  const toggleExpanded = (commentId: string) => {
-    setExpanded((current) => ({ ...current, [commentId]: !current[commentId] }));
-  };
+  // Optimistic delete with rollback
+  const handleDeleteComment = useCallback(
+    (commentId: string) => {
+      const snapshot = threads;
+      setThreads((current) => current.filter((t) => t.id !== commentId));
 
-  const submit = () => {
+      if (commentId.startsWith('temp-')) return;
+
+      deleteCommentApi(commentId, address).catch((err: unknown) => {
+        console.error('[comments] Delete failed, rolling back:', err);
+        setThreads(snapshot);
+        showToast(err instanceof Error ? err.message : 'Could not delete comment');
+      });
+    },
+    [address, showToast, threads],
+  );
+
+  // Optimistic post comment / reply with server reconciliation & rollback
+  const submit = useCallback(() => {
     const text = draft.trim();
     if (!text) return;
 
+    setDraft('');
+
     if (replyTo) {
       const targetId = replyTo.commentId;
-      const reply: CommentReply = {
-        id: `reply-${Date.now()}`,
-        user: YOU,
+      const targetHandle = replyTo.handle;
+      const tempId = `temp-reply-${Date.now()}`;
+      const optimisticReply: CommentReply = {
+        id: tempId,
+        user: currentUser,
         text,
         time: 'now',
         likes: 0,
+        liked: false,
       };
+
       setThreads((current) =>
         current.map((thread) =>
           thread.id === targetId
-            ? { ...thread, replies: [...(thread.replies ?? []), reply] }
-            : thread
-        )
+            ? { ...thread, replies: [...(thread.replies ?? []), optimisticReply] }
+            : thread,
+        ),
       );
       setExpanded((current) => ({ ...current, [targetId]: true }));
       setReplyTo(null);
-      showToast(`Replied to @${replyTo.handle}`);
+
+      postCommentApi({
+        videoId: reel.id,
+        body: text,
+        parentId: targetId,
+        walletAddress: address,
+      })
+        .then((saved) => {
+          const mapped = mapBackendReply(saved, reel.author.handle);
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === targetId
+                ? {
+                    ...thread,
+                    replies: thread.replies?.map((r) => (r.id === tempId ? mapped : r)),
+                  }
+                : thread,
+            ),
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[comments] Post reply failed, rolling back:', err);
+          setThreads((current) =>
+            current.map((thread) =>
+              thread.id === targetId
+                ? {
+                    ...thread,
+                    replies: thread.replies?.filter((r) => r.id !== tempId),
+                  }
+                : thread,
+            ),
+          );
+          showToast(
+            err instanceof Error ? err.message : `Could not reply to @${targetHandle}`,
+          );
+        });
     } else {
-      const comment: ReelComment = {
-        id: `comment-${Date.now()}`,
-        user: YOU,
+      const tempId = `temp-comment-${Date.now()}`;
+      const optimisticComment: ReelComment = {
+        id: tempId,
+        user: currentUser,
         text,
         time: 'now',
         likes: 0,
+        liked: false,
+        replies: [],
       };
-      setThreads((current) => [comment, ...current]);
-      showToast('Comment posted');
-    }
 
-    setDraft('');
-  };
+      setThreads((current) => [optimisticComment, ...current]);
+
+      postCommentApi({
+        videoId: reel.id,
+        body: text,
+        walletAddress: address,
+      })
+        .then((saved) => {
+          const mapped = mapBackendComment(saved, reel.author.handle);
+          setThreads((current) =>
+            current.map((t) => (t.id === tempId ? mapped : t)),
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[comments] Post comment failed, rolling back:', err);
+          setThreads((current) => current.filter((t) => t.id !== tempId));
+          showToast(err instanceof Error ? err.message : 'Could not post comment');
+        });
+    }
+  }, [address, currentUser, draft, reel.author.handle, reel.id, replyTo, showToast]);
 
   const renderReplies = (thread: ReelComment) => {
     if (!thread.replies?.length) return null;
@@ -268,13 +497,37 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
             </View>
 
             <View style={styles.listWrap}>
-              <FlashList
-                data={visibleThreads}
-                keyExtractor={(item) => item.id}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.listContent}
-                renderItem={({ item }) => (
+              {loading ? (
+                <View style={{ paddingVertical: 40, alignItems: 'center', gap: 8 }}>
+                  <ActivityIndicator color={palette.primary} />
+                  <AppText variant="caption" color="textTertiary">
+                    Loading comments…
+                  </AppText>
+                </View>
+              ) : loadError ? (
+                <View style={{ paddingVertical: 32, paddingHorizontal: 20, alignItems: 'center', gap: 10 }}>
+                  <AppText variant="caption" color="danger" align="center">
+                    {loadError}
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setLoading(true);
+                      setReloadTick((t) => t + 1);
+                    }}
+                    style={styles.sortPill}
+                  >
+                    <AppText style={styles.sortText}>Retry</AppText>
+                  </Pressable>
+                </View>
+              ) : (
+                <FlashList
+                  data={visibleThreads}
+                  keyExtractor={commentKeyExtractor}
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.listContent}
+                  renderItem={({ item }) => (
                   <View style={styles.comment}>
                     <Avatar source={item.user.avatar} size={34} />
                     <View style={styles.commentBody}>
@@ -305,6 +558,17 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
                         >
                           <AppText style={styles.replyAction}>Reply</AppText>
                         </Pressable>
+                        {item.user.handle === currentUser.handle ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete comment"
+                            onPress={() => handleDeleteComment(item.id)}
+                          >
+                            <AppText style={[styles.replyAction, { color: palette.red }]}>
+                              Delete
+                            </AppText>
+                          </Pressable>
+                        ) : null}
                         {item.creatorLiked ? (
                           <View style={styles.creatorLiked}>
                             <HeartSolid width={10} height={10} color={palette.primaryLight} />
@@ -334,15 +598,8 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
                     </Pressable>
                   </View>
                 )}
-                ListEmptyComponent={
-                  <View style={styles.empty}>
-                    <AppText variant="heading">Start the conversation.</AppText>
-                    <AppText variant="body" color="textTertiary" align="center">
-                      Be the first to comment on this reel.
-                    </AppText>
-                  </View>
-                }
               />
+              )}
             </View>
 
             {replyTo ? (
@@ -361,7 +618,7 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
             ) : null}
 
             <View style={styles.inputRow}>
-              <Avatar source={YOU.avatar} size={30} />
+              <Avatar source={currentUser.avatar} size={30} />
               <View
                 style={[
                   styles.inputWrap,

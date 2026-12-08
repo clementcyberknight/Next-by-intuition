@@ -1,4 +1,3 @@
-import * as Clipboard from 'expo-clipboard';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { useRouter } from 'expo-router';
 import { InfoCircle, Xmark } from 'iconoir-react-native';
@@ -9,8 +8,10 @@ import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
+import { markSeedBackedUp } from '@/services/wallet/walletService';
 import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
+import { copySecret } from '@/shared/utils/secrets';
 
 /** A secret phrase is always 12 words, so the locked grid is always 12 pills. */
 const MASKED_WORDS = Array.from({ length: 12 }, () => '••••');
@@ -31,7 +32,7 @@ export function BackupScreen() {
     if (loading) return;
 
     if (revealed && words) {
-      await Clipboard.setStringAsync(words.join(' '));
+      await copySecret(words.join(' '));
       setCopied(true);
       showToast('Secret phrase copied');
       setTimeout(() => setCopied(false), 2000);
@@ -125,6 +126,21 @@ export function BackupScreen() {
             </AppText>
           )}
         </Pressable>
+
+        {revealed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mark recovery phrase as backed up"
+            onPress={() => {
+              markSeedBackedUp();
+              showToast('Backup confirmed');
+              if (router.canGoBack()) router.back();
+            }}
+            style={({ pressed }) => [styles.savedAction, pressed && styles.pressed]}
+          >
+            <AppText style={styles.savedActionText}>I&apos;ve written it down</AppText>
+          </Pressable>
+        ) : null}
       </View>
     </AppScreen>
   );
@@ -243,6 +259,16 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 22,
     color: palette.white,
+  },
+  savedAction: {
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+  savedActionText: {
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    lineHeight: 19,
+    color: palette.primaryLight,
   },
   pressed: {
     opacity: 0.85,

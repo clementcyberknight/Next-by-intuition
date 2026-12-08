@@ -1,112 +1,161 @@
 import * as Clipboard from 'expo-clipboard';
-import { Check, Copy, ShareIos, ShieldCheck, WarningTriangle } from 'iconoir-react-native';
-import { useState } from 'react';
-import { Share, StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
+import { Check, Copy, WarningTriangle } from 'iconoir-react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 
-import { AppButton } from '@/design/components/AppButton';
 import { AppScreen } from '@/design/components/AppScreen';
 import { AppText } from '@/design/components/AppText';
-import { ScreenHeader } from '@/design/components/ScreenHeader';
+import { SoonOptionRow } from '@/features/wallet/components/SoonOptionRow';
+import { WalletSheetHeader } from '@/features/wallet/components/WalletSheetHeader';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
-import { useToast } from '@/shared/providers/ToastProvider';
+import { TokenImages } from '@/shared/data/images';
 import { useWallet } from '@/shared/providers/WalletProvider';
-import { shortAddress } from '@/shared/utils/format';
+
+const HANDS_MARK = require('@/assets/splash-mark.png');
+
+/** Matches the Figma address treatment: first 12, ellipsis, last 3. */
+function formatReceiveAddress(address: string): string {
+  if (!address || address.length < 16) return address || '';
+  return `${address.slice(0, 12)}...${address.slice(-3)}`;
+}
 
 export function ReceiveScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { address } = useWallet();
-  const { showToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const [wrapperWidth, setWrapperWidth] = useState(270);
+  const copyScale = useSharedValue(1);
 
-  const copy = async () => {
-    await Clipboard.setStringAsync(address);
-    setCopied(true);
-    showToast('Address copied');
-    setTimeout(() => setCopied(false), 1800);
+  useEffect(() => {
+    if (copied) {
+      copyScale.value = withSequence(
+        withTiming(0.75, { duration: 90 }),
+        withTiming(1.15, { duration: 110 }),
+        withTiming(1, { duration: 100 })
+      );
+    }
+  }, [copied, copyScale]);
+
+  const copyStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: copyScale.value }],
+  }));
+
+  const handleClose = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/wallet' as never);
   };
 
+  const copyAddress = async () => {
+    if (!address) return;
+    await Clipboard.setStringAsync(address);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const qrSize = Math.max(180, wrapperWidth - 32);
+
   return (
-    <AppScreen edges={['top']} style={styles.screen}>
-      <ScreenHeader title="Receive" subtitle="Solana · Devnet" />
+    <AppScreen edges={[]} style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+      <WalletSheetHeader title="Receive" onClose={handleClose} />
 
-      <View style={styles.body}>
-        <View style={styles.heading}>
-          <View style={styles.network}>
-            <View style={styles.networkDot} />
-            <AppText style={styles.networkText}>SOLANA DEVNET</AppText>
-          </View>
-          <AppText variant="title" align="center">
-            Your wallet address
-          </AppText>
-          <AppText variant="body" color="textSecondary" align="center">
-            Scan the code or copy your address to receive SOL and Solana assets.
-          </AppText>
-        </View>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 24) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.mainContainer}>
+          {address ? (
+            <View style={styles.cardContainer}>
+              <View
+                style={styles.qrCodeWrapper}
+                onLayout={(event) => {
+                  const nextWidth = event.nativeEvent.layout.width;
+                  if (nextWidth > 0) setWrapperWidth(nextWidth);
+                }}
+              >
+                <QRCode
+                  value={address}
+                  size={qrSize}
+                  color="#000000"
+                  backgroundColor="#FFFFFF"
+                  ecl="H"
+                />
 
-        <View style={styles.qrCard}>
-          <View style={styles.qrInner}>
-            <QRCode
-              value={address || 'next'}
-              size={214}
-              color="#070708"
-              backgroundColor="#FFFFFF"
-            />
-          </View>
-          <View style={styles.qrFooter}>
-            <ShieldCheck width={16} height={16} color={palette.green} strokeWidth={1.8} />
-            <AppText variant="caption" color="textSecondary">
-              Non-custodial wallet · secured on device
-            </AppText>
-          </View>
-        </View>
+                <View style={styles.centerLogoBadge}>
+                  <Image source={HANDS_MARK} style={styles.centerLogoImage} contentFit="contain" />
+                </View>
+              </View>
 
-        <View style={styles.addressCard}>
-          <View style={styles.addressCopy}>
-            <AppText style={styles.addressLabel}>ADDRESS</AppText>
-            <AppText style={styles.address} numberOfLines={1}>
-              {shortAddress(address, 8)}
-            </AppText>
-          </View>
-          <View style={styles.copyButton}>
-            {copied ? (
-              <Check width={18} height={18} color={palette.primary} strokeWidth={2} />
-            ) : (
-              <Copy width={18} height={18} color={palette.offWhite} strokeWidth={1.8} />
-            )}
-          </View>
-        </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Copy wallet address"
+                onPress={() => void copyAddress()}
+                style={({ pressed }) => [styles.addressPill, pressed && styles.addressPillPressed]}
+              >
+                <View style={styles.addressLeft}>
+                  <Image source={TokenImages.solana} style={styles.solIcon} contentFit="cover" />
+                  <AppText style={styles.addressText} numberOfLines={1}>
+                    {formatReceiveAddress(address)}
+                  </AppText>
+                </View>
 
-        <View style={styles.actions}>
-          <AppButton
-            label="Copy address"
-            onPress={copy}
-            icon={<Copy width={17} height={17} color={palette.white} strokeWidth={2} />}
-            style={styles.action}
-          />
-          <AppButton
-            label="Share"
-            variant="secondary"
-            onPress={() => {
-              void Share.share({ message: `My Next Solana address: ${address}` });
-            }}
-            icon={<ShareIos width={17} height={17} color={palette.offWhite} strokeWidth={1.8} />}
-            style={styles.action}
-          />
-        </View>
+                <Animated.View style={[styles.copyButton, copyStyle]}>
+                  {copied ? (
+                    <Animated.View entering={FadeIn.duration(120)} exiting={FadeOut.duration(100)}>
+                      <Check width={20} height={20} color={palette.white} strokeWidth={2.2} />
+                    </Animated.View>
+                  ) : (
+                    <Animated.View entering={FadeIn.duration(120)} exiting={FadeOut.duration(100)}>
+                      <Copy width={20} height={20} color={palette.white} strokeWidth={1.9} />
+                    </Animated.View>
+                  )}
+                </Animated.View>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.errorContainer}>
+              <View style={styles.errorIconCircle}>
+                <WarningTriangle width={40} height={40} color={palette.orange} strokeWidth={1.6} />
+              </View>
+              <AppText style={styles.errorTitle}>Wallet Address Unavailable</AppText>
+              <AppText style={styles.errorSubtitle}>
+                No active Solana wallet address was found. Please unlock or create your wallet before
+                attempting to receive funds.
+              </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Return to portfolio"
+                style={styles.errorButton}
+                onPress={handleClose}
+              >
+                <AppText style={styles.errorButtonText}>Return to Portfolio</AppText>
+              </Pressable>
+            </View>
+          )}
 
-        <View style={styles.warning}>
-          <WarningTriangle width={20} height={20} color={palette.orange} strokeWidth={1.8} />
-          <View style={styles.warningCopy}>
-            <AppText variant="label" style={styles.warningTitle}>
-              Solana network only
-            </AppText>
-            <AppText variant="caption" color="textTertiary">
-              Sending assets from another network can result in permanent loss.
-            </AppText>
+          <View style={styles.optionsGroup}>
+            <SoonOptionRow label="Bank or Card" />
+            <SoonOptionRow label="Bridge" />
           </View>
         </View>
-      </View>
+      </ScrollView>
     </AppScreen>
   );
 }
@@ -116,114 +165,135 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: palette.black,
   },
-  body: {
+  scrollView: {
     flex: 1,
-    paddingHorizontal: 20,
+  },
+  scrollContent: {
+    paddingHorizontal: 24,
     paddingTop: 8,
-    gap: 18,
   },
-  heading: {
-    alignItems: 'center',
-    gap: 7,
-  },
-  network: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: palette.violetMuted,
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    marginBottom: 2,
-  },
-  networkDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: palette.violet,
-  },
-  networkText: {
-    fontFamily: Fonts.bold,
-    fontSize: 8,
-    lineHeight: 10,
-    letterSpacing: 0.7,
-    color: palette.violet,
-  },
-  qrCard: {
-    borderRadius: 28,
-    backgroundColor: palette.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    padding: 14,
-    alignItems: 'center',
+  mainContainer: {
+    width: '100%',
     gap: 14,
   },
-  qrInner: {
-    backgroundColor: palette.white,
-    borderRadius: 18,
-    padding: 12,
-  },
-  qrFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingBottom: 2,
-  },
-  addressCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  cardContainer: {
+    width: '100%',
     backgroundColor: palette.surface,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    padding: 14,
+    borderRadius: 36,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+    padding: 16,
+    alignItems: 'center',
+    gap: 16,
   },
-  addressCopy: {
-    flex: 1,
-    gap: 3,
+  qrCodeWrapper: {
+    width: '100%',
+    aspectRatio: 1,
+    backgroundColor: palette.white,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
   },
-  addressLabel: {
-    fontFamily: Fonts.bold,
-    fontSize: 8,
-    lineHeight: 10,
-    letterSpacing: 1,
-    color: palette.textTertiary,
-  },
-  address: {
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    lineHeight: 16,
-    color: palette.offWhite,
-  },
-  copyButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+  centerLogoBadge: {
+    position: 'absolute',
+    width: 84,
+    height: 84,
+    borderRadius: 24,
+    backgroundColor: palette.primary,
+    borderWidth: 4,
+    borderColor: palette.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actions: {
-    flexDirection: 'row',
-    gap: 8,
+  centerLogoImage: {
+    width: 64,
+    height: 64,
   },
-  action: {
-    flex: 1,
-  },
-  warning: {
+  addressPill: {
+    width: '100%',
+    height: 58,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: 100,
+    paddingHorizontal: 14,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  addressPillPressed: {
+    opacity: 0.8,
+  },
+  addressLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
-    backgroundColor: palette.orangeMuted,
-    borderRadius: 16,
-    padding: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,181,71,0.16)',
-  },
-  warningCopy: {
     flex: 1,
-    gap: 2,
+    marginRight: 8,
   },
-  warningTitle: {
-    color: palette.orange,
+  solIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+  },
+  addressText: {
+    color: palette.white,
+    fontFamily: Fonts.displayRegular,
+    fontSize: 16,
+    lineHeight: 20,
+    flex: 1,
+  },
+  copyButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionsGroup: {
+    width: '100%',
+    gap: 12,
+  },
+  errorContainer: {
+    width: '100%',
+    backgroundColor: palette.surface,
+    borderRadius: 36,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+    padding: 28,
+    alignItems: 'center',
+    gap: 14,
+  },
+  errorIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: palette.orangeMuted,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  errorTitle: {
+    fontFamily: Fonts.medium,
+    fontSize: 20,
+    color: palette.white,
+    textAlign: 'center',
+  },
+  errorSubtitle: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: 'rgba(255, 255, 255, 0.6)',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  errorButton: {
+    marginTop: 8,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: palette.primary,
+  },
+  errorButtonText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: palette.white,
   },
 });
