@@ -18,6 +18,7 @@ import { MarketGlyph } from '@/design/components/MarketGlyph';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import type { Market, MarketOutcome } from '@/features/predict/domain/types';
+import { TokenImages } from '@/shared/data/images';
 import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
 import { formatUsd } from '@/shared/utils/format';
@@ -157,9 +158,9 @@ export function TradeSheet({
                 {/* Top Header: Thumbnail + Title/Odds + Close X (Screenshots 3 & 4) */}
                 <View style={styles.header}>
                   <View style={styles.thumb}>
-                    {market.imageUrl ? (
+                    {outcome.imageUrl || market.imageUrl ? (
                       <Image
-                        source={{ uri: market.imageUrl }}
+                        source={{ uri: (outcome.imageUrl ?? market.imageUrl) as string }}
                         style={StyleSheet.absoluteFill}
                         contentFit="cover"
                       />
@@ -237,7 +238,11 @@ export function TradeSheet({
                   <View style={styles.metaRow}>
                     <AppText style={styles.metaLabel}>Pay with</AppText>
                     <View style={styles.payWithRight}>
-                      <View style={styles.usdcDot} />
+                      <Image
+                        source={TokenImages.usdc}
+                        style={styles.usdcIcon}
+                        contentFit="cover"
+                      />
                       <AppText style={styles.payWithValue}>
                         Wallet USDC ({formatUsd(availableBalance)})
                       </AppText>
@@ -439,11 +444,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  usdcDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: palette.primary,
+  usdcIcon: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
   },
   payWithValue: {
     fontFamily: Fonts.medium,

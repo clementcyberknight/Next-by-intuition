@@ -1,4 +1,5 @@
 import type { Market } from '@/features/predict/domain/types';
+import { addUploadedReelLocal } from '@/features/reels/services/reelLibrary';
 import { apiRequest, getAuthToken, signInWithSolanaWallet } from '@/services/api/client';
 import {
   mapJupiterEventToMarket,
@@ -46,6 +47,7 @@ export async function uploadAndPublishReel(input: {
   const presigned = await apiRequest<{
     key: string;
     uploadUrl: string;
+    publicUrl?: string;
     contentType: string;
   }>('/uploads/presign', {
     method: 'POST',
@@ -69,11 +71,14 @@ export async function uploadAndPublishReel(input: {
   });
 
   if (!putResponse.ok) {
-    throw new Error(`Direct R2 upload failed (${putResponse.status}).`);
+    throw new Error(`Upload failed (${putResponse.status}).`);
   }
 
   input.onStage?.('publishing');
   const closesAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+  const durationSec = input.durationSec
+    ? Math.max(1, Math.min(600, Math.round(input.durationSec)))
+    : undefined;
   const marketPayload = input.linkedMarket
     ? {
         question:
@@ -85,6 +90,38 @@ export async function uploadAndPublishReel(input: {
       }
     : undefined;
 
+  // If the server gave us a direct public CDN URL, publish immediately via POST /videos
+  // so the reel appears in the feed and Profile -> Videos right away.
+  if (presigned.publicUrl) {
+    const published = await apiRequest<{ reel?: { id?: string } }>('/videos', {
+      method: 'POST',
+      token,
+      body: {
+        caption: input.caption.trim(),
+        topic: input.topic,
+        hashtags: input.hashtags,
+        videoUrl: presigned.publicUrl,
+        durationSec,
+        r2Key: presigned.key,
+        market: marketPayload,
+      },
+    });
+    const videoId = published.reel?.id ?? presigned.key;
+    addUploadedReelLocal({
+      id: videoId,
+      caption: input.caption.trim(),
+      thumbnailUrl: null,
+      videoUrl: presigned.publicUrl,
+      views: 0,
+      createdAt: Date.now(),
+    });
+    return {
+      id: videoId,
+      status: 'ready',
+      videoId,
+    };
+  }
+
   const completed = await apiRequest<{ job: MediaJobSummary }>('/uploads/complete', {
     method: 'POST',
     token,
@@ -93,9 +130,18 @@ export async function uploadAndPublishReel(input: {
       caption: input.caption.trim(),
       topic: input.topic,
       hashtags: input.hashtags,
-      durationSec: input.durationSec ? Math.max(1, Math.min(600, Math.round(input.durationSec))) : undefined,
+      durationSec,
       market: marketPayload,
     },
+  });
+
+  addUploadedReelLocal({
+    id: completed.job.videoId ?? completed.job.id,
+    caption: input.caption.trim(),
+    thumbnailUrl: null,
+    videoUrl: input.videoUri,
+    views: 0,
+    createdAt: Date.now(),
   });
 
   return completed.job;

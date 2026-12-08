@@ -8,6 +8,7 @@ export type MarketOutcome = {
   price: number;
   noPrice?: number;
   volume?: number;
+  imageUrl?: string | null;
 };
 
 export type Market = {

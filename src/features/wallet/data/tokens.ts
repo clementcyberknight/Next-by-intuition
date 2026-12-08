@@ -10,4 +10,5 @@ export type WalletToken = {
   marketCap: number;
   timeframe: string;
   glyph?: 'sol' | 'usdc' | 'jup' | 'bonk';
+  logoUrl?: string;
 };

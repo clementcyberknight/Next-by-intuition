@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { palette } from '@/design/foundations/colors';
 import { ToastProvider } from '@/shared/providers/ToastProvider';
@@ -76,15 +77,17 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
-      <ThemeProvider value={appTheme}>
-        <WalletProvider>
-          <ToastProvider>
-            <StatusBar style="light" />
-            <NavigationBar style="light" />
-            <RootNavigator />
-          </ToastProvider>
-        </WalletProvider>
-      </ThemeProvider>
+      <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+        <ThemeProvider value={appTheme}>
+          <WalletProvider>
+            <ToastProvider>
+              <StatusBar style="light" />
+              <NavigationBar style="light" />
+              <RootNavigator />
+            </ToastProvider>
+          </WalletProvider>
+        </ThemeProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

@@ -45,7 +45,7 @@ export function WithdrawScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
-  const { address, usdcBalance, refreshSolBalance } = useWallet();
+  const { address, usdcBalance, summary, refreshSolBalance } = useWallet();
   const cash = usdcBalance;
 
   const [amountText, setAmountText] = useState('');
@@ -232,8 +232,8 @@ export function WithdrawScreen() {
           <View style={styles.hero}>
             <AppText variant="displayMedium">Take your wins out.</AppText>
             <AppText variant="body" color="textSecondary">
-              Send USDC from your Solana wallet to any address. Signed on this device and
-              landed via Jupiter.
+              Move your available play balance to your Solana wallet. Instant, non-custodial, no
+              network fee.
             </AppText>
           </View>
 
@@ -244,7 +244,7 @@ export function WithdrawScreen() {
               </View>
               <View style={styles.balanceCopy}>
                 <AppText variant="caption" color="textTertiary">
-                  USDC balance
+                  Available to withdraw
                 </AppText>
                 <AppText style={styles.balanceValue}>{formatUsd(cash)}</AppText>
               </View>
@@ -369,7 +369,7 @@ export function WithdrawScreen() {
             <View style={styles.noteRow}>
               <Check width={13} height={13} color={palette.green} strokeWidth={2} />
               <AppText variant="micro" color="textTertiary">
-                USDC on Solana mainnet · 0.001 SOL Jupiter landing tip
+                Instant settlement · no withdrawal fee
               </AppText>
             </View>
           </View>

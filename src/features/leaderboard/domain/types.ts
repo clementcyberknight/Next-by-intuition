@@ -8,13 +8,10 @@ export type Trader = {
   avatar: ImageSource;
   pnl: number;
   percent: number;
-  sparkline: number[];
-  tags: string[];
-  followers: string;
-  verified?: boolean;
-  streak?: number;
-  bio: string;
+  volume: number;
+  winRate: number;
+  trades: number;
+  correctPredictions: number;
 };
 
-export type LeaderboardPeriod = '24H' | '7D' | '30D';
-export type LeaderboardScope = 'Friends' | 'Global';
+export type LeaderboardPeriod = '7D' | '30D' | 'ALL';

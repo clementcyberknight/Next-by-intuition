@@ -72,7 +72,7 @@ function buildItems(items: WalletActivity[]): HistoryItem[] {
 function matchesFilter(activity: WalletActivity, filter: HistoryFilter) {
   if (filter === 'All') return true;
   if (filter === 'Predictions') {
-    return activity.kind === 'prediction' || activity.kind === 'copy';
+    return activity.kind === 'prediction';
   }
   if (filter === 'Rewards') return activity.kind === 'reward' || activity.kind === 'deposit';
   return activity.kind === 'withdraw';

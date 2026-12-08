@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/design/components/AppText';
@@ -26,7 +27,16 @@ export function TokenRow({
       style={styles.container}
     >
       <View style={styles.iconContainer}>
-        <TokenIcon glyph={token.glyph ?? 'sol'} color={token.color} size={44} />
+        {token.logoUrl ? (
+          <Image
+            source={{ uri: token.logoUrl }}
+            style={styles.logoImage}
+            contentFit="cover"
+            transition={200}
+          />
+        ) : (
+          <TokenIcon glyph={token.glyph ?? 'sol'} color={token.color} size={44} />
+        )}
       </View>
 
       <View style={styles.middleColumn}>
@@ -62,10 +72,16 @@ export function TokenRow({
         <AppText style={styles.balanceText} numberOfLines={1}>
           {formatUsd(token.value)}
         </AppText>
-        <View style={styles.mcapRow}>
-          <AppText style={styles.mcapLabel}>MCAP</AppText>
-          <AppText style={styles.mcapValue}>{formatMarketCap(token.marketCap)}</AppText>
-        </View>
+        {token.marketCap > 0 ? (
+          <View style={styles.mcapRow}>
+            <AppText style={styles.mcapLabel}>MCAP</AppText>
+            <AppText style={styles.mcapValue}>{formatMarketCap(token.marketCap)}</AppText>
+          </View>
+        ) : (
+          <AppText style={styles.amountSubtext} numberOfLines={1}>
+            {token.amount >= 1 ? token.amount.toFixed(2) : token.amount.toFixed(4)} {token.symbol}
+          </AppText>
+        )}
       </View>
     </PressableScale>
   );
@@ -86,6 +102,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.05)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  logoImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
   },
   middleColumn: {
     flex: 1,
@@ -157,5 +178,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 14,
     color: '#FEBC2F',
+  },
+  amountSubtext: {
+    fontFamily: Fonts.displayRegular,
+    fontSize: 12,
+    lineHeight: 14,
+    color: palette.textTertiary,
   },
 });

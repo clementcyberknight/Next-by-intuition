@@ -47,10 +47,7 @@ export default function AppLayout() {
         name="create"
         options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
       />
-      <Stack.Screen
-        name="username"
-        options={{ presentation: 'fullScreenModal', animation: 'fade' }}
-      />
+      <Stack.Screen name="username" options={{ animation: 'fade' }} />
     </Stack>
   );
 }

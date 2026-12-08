@@ -11,7 +11,6 @@ import { TraderSheet } from '@/features/leaderboard/components/TraderSheet';
 import { YourRankCard } from '@/features/leaderboard/components/YourRankCard';
 import type {
   LeaderboardPeriod,
-  LeaderboardScope,
   Trader,
 } from '@/features/leaderboard/domain/types';
 import { fetchJupiterLeaderboard } from '@/services/api/jupiterApi';
@@ -20,9 +19,9 @@ import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
 
 const PERIODS: { value: LeaderboardPeriod; label: string }[] = [
-  { value: '24H', label: '24h' },
   { value: '7D', label: '7d' },
   { value: '30D', label: '30d' },
+  { value: 'ALL', label: 'All' },
 ];
 
 type LeaderboardState = {
@@ -35,13 +34,13 @@ const keyExtractor = (item: Trader) => item.id;
 
 function toJupiterPeriod(period: LeaderboardPeriod): 'weekly' | 'monthly' | 'all_time' {
   if (period === '30D') return 'monthly';
+  if (period === 'ALL') return 'all_time';
   return 'weekly';
 }
 
 export function LeaderboardScreen() {
   const { showToast } = useToast();
-  const { address, copiedTraders } = useWallet();
-  const [scope, setScope] = useState<LeaderboardScope>('Global');
+  const { address } = useWallet();
   const [period, setPeriod] = useState<LeaderboardPeriod>('7D');
   const [unit, setUnit] = useState<'$' | '%'>('$');
   const [selectedTrader, setSelectedTrader] = useState<Trader | null>(null);
@@ -80,13 +79,6 @@ export function LeaderboardScreen() {
 
   const { refreshing, onRefresh } = usePullToRefresh(handleRefresh);
 
-  const data = useMemo(() => {
-    if (scope === 'Friends') {
-      return state.items.filter((trader) => copiedTraders.includes(trader.id));
-    }
-    return state.items;
-  }, [copiedTraders, scope, state.items]);
-
   const yourEntry = useMemo(
     () => state.items.find((t) => t.id === address) ?? null,
     [address, state.items],
@@ -98,12 +90,11 @@ export function LeaderboardScreen() {
     ({ item }: { item: Trader }) => (
       <TraderRow
         trader={item}
-        period={period}
         unit={unit}
         onPress={() => setSelectedTrader(item)}
       />
     ),
-    [period, unit],
+    [unit],
   );
 
   const header = useMemo(
@@ -207,48 +198,22 @@ export function LeaderboardScreen() {
     }
     return (
       <View style={styles.empty}>
-        <AppText variant="heading">
-          {scope === 'Friends' ? 'No followed traders ranked yet' : 'No traders found'}
-        </AppText>
+        <AppText variant="heading">No traders found</AppText>
         <AppText variant="body" color="textSecondary" align="center">
           {state.error ?? 'Pull down to refresh the live Jupiter leaderboard.'}
         </AppText>
       </View>
     );
-  }, [scope, state.error, state.loading]);
+  }, [state.error, state.loading]);
 
   return (
     <AppScreen edges={['top']} style={styles.screen}>
-      <View style={styles.topTabs}>
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityState={{ selected: scope === 'Friends' }}
-          onPress={() => setScope('Friends')}
-          style={[styles.topTab, scope === 'Friends' && styles.topTabActive]}
-        >
-          <AppText
-            style={[styles.topTabLabel, scope === 'Friends' && styles.topTabLabelActive]}
-          >
-            Following ({copiedTraders.length})
-          </AppText>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityState={{ selected: scope === 'Global' }}
-          onPress={() => setScope('Global')}
-          style={[styles.topTab, scope === 'Global' && styles.topTabActive]}
-        >
-          <AppText
-            style={[styles.topTabLabel, scope === 'Global' && styles.topTabLabelActive]}
-          >
-            Leaderboard
-          </AppText>
-        </Pressable>
+      <View style={styles.topHeader}>
+        <AppText style={styles.topHeaderTitle}>Leaderboard</AppText>
       </View>
 
       <FlashList
-        data={data}
+        data={state.items}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
         ListHeaderComponent={header}
@@ -276,32 +241,17 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: palette.black,
   },
-  topTabs: {
-    flexDirection: 'row',
+  topHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.08)',
-    paddingTop: 6,
   },
-  topTab: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-    marginBottom: -1,
-  },
-  topTabActive: {
-    borderBottomColor: palette.primary,
-  },
-  topTabLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 15,
-    lineHeight: 20,
-    color: 'rgba(255, 255, 255, 0.45)',
-  },
-  topTabLabelActive: {
-    fontFamily: Fonts.semibold,
+  topHeaderTitle: {
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 20,
+    lineHeight: 24,
     color: palette.white,
   },
   content: {

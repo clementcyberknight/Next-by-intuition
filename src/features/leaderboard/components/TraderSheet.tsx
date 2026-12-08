@@ -1,17 +1,15 @@
-import { Check, Crown, FireFlame, Xmark } from 'iconoir-react-native';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Crown, OpenNewWindow, Xmark } from 'iconoir-react-native';
+import { Linking, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/design/components/AppButton';
 import { AppText } from '@/design/components/AppText';
 import { Avatar } from '@/design/components/Avatar';
-import { Sparkline } from '@/design/components/Sparkline';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import { Radius } from '@/design/foundations/radius';
 import type { Trader } from '@/features/leaderboard/domain/types';
-import { useToast } from '@/shared/providers/ToastProvider';
-import { useWallet } from '@/shared/providers/WalletProvider';
+import { solscanAccountUrl } from '@/services/wallet/walletService';
 import { formatPercent, formatUsd } from '@/shared/utils/format';
 
 type TraderSheetProps = {
@@ -21,16 +19,13 @@ type TraderSheetProps = {
 
 export function TraderSheet({ trader, onClose }: TraderSheetProps) {
   const insets = useSafeAreaInsets();
-  const { showToast } = useToast();
-  const { copiedTraders, toggleCopiedTrader } = useWallet();
-  const copying = trader ? copiedTraders.includes(trader.id) : false;
 
   return (
     <Modal visible={trader !== null} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.host}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close trader" />
         {trader ? (
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 18) }]}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 12, 22) }]}>
             <View style={styles.handle} />
             <View style={styles.header}>
               <View style={styles.rankBadge}>
@@ -51,73 +46,43 @@ export function TraderSheet({ trader, onClose }: TraderSheetProps) {
             </View>
 
             <View style={styles.identity}>
-              <Avatar source={trader.avatar} size={64} ring="primary" />
+              <Avatar source={trader.avatar} size={60} ring="primary" />
               <View style={styles.identityCopy}>
-                <View style={styles.nameRow}>
-                  <AppText variant="subtitle">{trader.name}</AppText>
-                  {trader.verified ? <View style={styles.verified} /> : null}
-                </View>
-                <AppText variant="caption" color="textTertiary">
-                  @{trader.handle} · {trader.followers} followers
+                <AppText variant="subtitle">{trader.name}</AppText>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  {trader.handle}
                 </AppText>
               </View>
             </View>
-
-            <AppText variant="body" color="textSecondary">
-              {trader.bio}
-            </AppText>
 
             <View style={styles.stats}>
-              <Stat label="30D P&L" value={`+${formatUsd(trader.pnl, { compact: true })}`} accent />
-              <Stat label="Win rate" value="68%" />
-              <Stat label="Avg. hold" value="4h 12m" />
+              <Stat
+                label="Realized P&L"
+                value={`${trader.pnl < 0 ? '-' : '+'}${formatUsd(Math.abs(trader.pnl), { compact: true })}`}
+                color={trader.pnl < 0 ? palette.red : palette.green}
+              />
+              <Stat label="Win rate" value={`${trader.winRate}%`} />
+              <Stat label="Volume" value={formatUsd(trader.volume, { compact: true })} />
             </View>
 
-            <View style={styles.chartCard}>
-              <View style={styles.chartHead}>
-                <AppText variant="caption" color="textTertiary">
-                  Performance · 30D
-                </AppText>
-                <AppText style={styles.chartChange}>
-                  {formatPercent(trader.percent, { sign: true })}
-                </AppText>
-              </View>
-              <Sparkline
-                data={trader.sparkline}
-                color={palette.primary}
-                height={92}
-                strokeWidth={2}
+            <View style={styles.stats}>
+              <Stat label="Predictions" value={String(trader.trades)} />
+              <Stat label="Correct" value={String(trader.correctPredictions)} />
+              <Stat
+                label="ROI"
+                value={formatPercent(trader.percent, { sign: true })}
+                color={trader.percent < 0 ? palette.red : palette.green}
               />
             </View>
 
-            <View style={styles.tags}>
-              {trader.tags.map((tag) => (
-                <View key={tag} style={styles.tag}>
-                  <AppText style={styles.tagText}>{tag}</AppText>
-                </View>
-              ))}
-              <View style={styles.streak}>
-                <FireFlame width={11} height={11} color={palette.orange} strokeWidth={1.9} />
-                <AppText style={styles.streakText}>{trader.streak ?? 3} win streak</AppText>
-              </View>
-            </View>
-
             <AppButton
-              label={copying ? 'Copying this trader' : 'Copy this trader'}
-              variant={copying ? 'secondary' : 'primary'}
-              icon={
-                copying ? (
-                  <Check width={17} height={17} color={palette.offWhite} strokeWidth={2.2} />
-                ) : undefined
-              }
+              label="View wallet on Solscan"
+              variant="primary"
+              icon={<OpenNewWindow width={17} height={17} color={palette.white} strokeWidth={2} />}
               onPress={() => {
-                toggleCopiedTrader(trader.id);
-                showToast(copying ? 'Stopped copying' : `Now copying @${trader.handle}`);
+                void Linking.openURL(solscanAccountUrl(trader.handle));
               }}
             />
-            <AppText variant="micro" color="textTertiary" align="center">
-              Copying mirrors this trader&apos;s predictions with your own position size.
-            </AppText>
           </View>
         ) : null}
       </View>
@@ -125,11 +90,19 @@ export function TraderSheet({ trader, onClose }: TraderSheetProps) {
   );
 }
 
-function Stat({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+function Stat({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+}) {
   return (
     <View style={styles.stat}>
       <AppText
-        style={[styles.statValue, accent && { color: palette.green }]}
+        style={[styles.statValue, color ? { color } : null]}
         numberOfLines={1}
       >
         {value}
@@ -158,20 +131,20 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
-    backgroundColor: '#111113',
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingTop: 10,
+    backgroundColor: palette.surface,
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.borderStrong,
     paddingHorizontal: 20,
-    gap: 14,
+    paddingTop: 10,
+    gap: 16,
   },
   handle: {
-    width: 36,
+    width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.2)',
     alignSelf: 'center',
   },
   header: {
@@ -180,115 +153,53 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   rankBadge: {
-    minWidth: 32,
-    height: 26,
-    borderRadius: 13,
+    minWidth: 34,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 14,
     backgroundColor: palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
   },
   rankText: {
-    fontFamily: Fonts.displayBold,
-    fontSize: 10,
-    lineHeight: 13,
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 12,
     color: palette.white,
   },
   close: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: palette.surfaceSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   identity: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
   },
   identityCopy: {
     flex: 1,
-    gap: 2,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  verified: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: palette.blue,
-    borderWidth: 2,
-    borderColor: palette.white,
+    gap: 3,
   },
   stats: {
     flexDirection: 'row',
-    gap: 7,
+    gap: 10,
   },
   stat: {
     flex: 1,
-    borderRadius: 13,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    padding: 10,
-    gap: 2,
-  },
-  statValue: {
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 13,
-    lineHeight: 17,
-    color: palette.offWhite,
-  },
-  chartCard: {
-    borderRadius: 16,
-    backgroundColor: palette.surface,
+    borderRadius: 14,
+    backgroundColor: palette.surfaceRaised,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: palette.border,
     padding: 12,
-    gap: 5,
-  },
-  chartHead: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  chartChange: {
-    fontFamily: Fonts.displaySemibold,
-    fontSize: 11,
-    lineHeight: 14,
-    color: palette.green,
-  },
-  tags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  tag: {
-    borderRadius: Radius.pill,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  tagText: {
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    lineHeight: 13,
-    color: palette.textSecondary,
-  },
-  streak: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 4,
-    borderRadius: Radius.pill,
-    backgroundColor: palette.orangeMuted,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
   },
-  streakText: {
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    lineHeight: 13,
-    color: palette.orange,
+  statValue: {
+    fontFamily: Fonts.displaySemibold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: palette.white,
   },
 });

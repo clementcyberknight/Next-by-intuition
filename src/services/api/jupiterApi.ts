@@ -14,6 +14,8 @@ export type BackendJupiterMarket = {
   status: string;
   buyYesPriceMicro: number | null;
   buyNoPriceMicro: number | null;
+  volume?: number;
+  imageUrl?: string | null;
 };
 
 export type BackendJupiterEvent = {
@@ -120,17 +122,21 @@ export function mapJupiterEventToMarket(event: BackendJupiterEvent): Market | nu
           id: m.marketId,
           label: m.title,
           price: Math.max(1, Math.min(99, Math.round((m.buyYesPriceMicro ?? 500_000) / 10_000))),
+          imageUrl: m.imageUrl ?? null,
         }));
 
   const leadPrice = outcomes[0]?.price ?? 50;
+  const totalVol = markets.reduce((sum, m) => sum + (m.volume ?? 0), 0);
 
   return {
     id: primary.marketId,
+    eventId: event.eventId,
     title: event.title,
+    imageUrl: event.imageUrl,
     category,
     glyph: mapGlyph(category, event.title),
     accent: mapAccent(category),
-    volume: 0,
+    volume: totalVol,
     traders: 0,
     closes: formatCloseLabel(event.closeTime),
     live: true,
@@ -238,66 +244,71 @@ export async function fetchBackendReelsFeed(
   limit = 20,
   followingOnly = false,
 ): Promise<Reel[]> {
-  type BackendReel = {
-    video: {
+  type BackendFeedItem = {
+    reel: {
       id: string;
       caption: string;
       hashtags: string[];
-      videoUrl: string;
+      videoUrl: string | null;
       thumbnailUrl: string | null;
       likeCount: number;
       commentCount: number;
-    };
-    creator: {
-      username: string;
-      displayName: string;
-      avatarUrl: string | null;
-      followerCount: number;
-    };
-    viewer?: {
-      liked?: boolean;
-      following?: boolean;
+      shareCount?: number;
+      likedByViewer?: boolean;
+      creator: {
+        username: string;
+        displayName: string;
+        avatarUrl: string | null;
+        followerCount: number;
+        isFollowing?: boolean;
+      };
     };
     market: {
       id: string;
       jupiterMarketId: string | null;
       question: string;
-      yesPriceBps: number;
+      odds?: { yes: number; no: number };
     } | null;
   };
 
   const query = followingOnly ? `/feed?limit=${limit}&following=true` : `/feed?limit=${limit}`;
-  const res = await apiRequest<{ items?: BackendReel[] }>(query);
+  const res = await apiRequest<{ items?: BackendFeedItem[] }>(query);
   const items = Array.isArray(res.items) ? res.items : [];
 
-  return items.map((item) => ({
-    id: item.video.id,
-    videoUrl: item.video.videoUrl,
-    image: { uri: item.video.thumbnailUrl ?? item.video.videoUrl },
-    author: {
-      name: item.creator.displayName,
-      handle: item.creator.username,
-      avatar: { uri: item.creator.avatarUrl ?? 'https://placehold.co/96x96' },
-      followers: String(item.creator.followerCount),
-    },
-    caption: item.video.caption,
-    tags: item.video.hashtags,
-    likes: item.video.likeCount,
-    liked: Boolean(item.viewer?.liked),
-    following: Boolean(item.viewer?.following),
-    comments: item.video.commentCount,
-    shares: 0,
-    saves: 0,
-    audio: 'Original Audio',
-    trade: {
-      marketId: item.market?.jupiterMarketId ?? item.market?.id ?? '',
-      label: item.market?.question ?? item.video.caption.slice(0, 48),
-      side: 'YES',
-      price: Math.round((item.market?.yesPriceBps ?? 5000) / 100),
-      change: 0,
-    },
-    accent: palette.primary,
-  }));
+  return items
+    .filter((item) => Boolean(item?.reel?.id))
+    .map((item) => {
+      const r = item.reel;
+      const yesPct = Math.round((item.market?.odds?.yes ?? 0.5) * 100);
+      return {
+        id: r.id,
+        videoUrl: r.videoUrl ?? undefined,
+        image: { uri: r.thumbnailUrl ?? r.videoUrl ?? 'https://placehold.co/720x1280' },
+        author: {
+          name: r.creator.displayName || r.creator.username,
+          handle: r.creator.username,
+          avatar: { uri: r.creator.avatarUrl ?? 'https://placehold.co/96x96' },
+          followers: String(r.creator.followerCount ?? 0),
+        },
+        caption: r.caption ?? '',
+        tags: Array.isArray(r.hashtags) ? r.hashtags : [],
+        likes: r.likeCount ?? 0,
+        liked: Boolean(r.likedByViewer),
+        following: Boolean(r.creator.isFollowing),
+        comments: r.commentCount ?? 0,
+        shares: r.shareCount ?? 0,
+        saves: 0,
+        audio: 'Original Audio',
+        trade: {
+          marketId: item.market?.jupiterMarketId ?? item.market?.id ?? '',
+          label: item.market?.question ?? (r.caption ?? '').slice(0, 48),
+          side: 'YES',
+          price: Math.max(1, Math.min(99, yesPct)),
+          change: 0,
+        },
+        accent: palette.primary,
+      };
+    });
 }
 
 export async function fetchJupiterMarketById(marketId: string): Promise<Market> {
@@ -366,6 +377,8 @@ export async function fetchJupiterMarketById(marketId: string): Promise<Market> 
             price: Math.max(0.1, Math.min(99.9, Math.round(mYes / 1_000) / 10)),
             noPrice: Math.max(0.1, Math.min(99.9, Math.round(mNo / 1_000) / 10)),
             volume: Number(p.volume ?? 0),
+            imageUrl:
+              typeof m.imageUrl === 'string' && m.imageUrl.length > 0 ? m.imageUrl : null,
           };
         })
       : [
@@ -375,6 +388,8 @@ export async function fetchJupiterMarketById(marketId: string): Promise<Market> 
             price: yesCents,
             noPrice: noCents,
             volume: Number.isFinite(volume) ? volume : 0,
+            imageUrl:
+              typeof raw.imageUrl === 'string' && raw.imageUrl.length > 0 ? raw.imageUrl : null,
           },
         ];
 
@@ -446,11 +461,10 @@ export async function fetchJupiterLeaderboard(options?: {
       },
       pnl: Number.isFinite(pnl) ? pnl : 0,
       percent: Number.isFinite(roi) ? Math.round(roi * 10) / 10 : 0,
-      sparkline: [45, 50, 48, 54, 60],
-      tags: ['Jupiter'],
-      followers: `${trades} trades`,
-      streak: Number(row.correctPredictions ?? 0),
-      bio: `${Math.round(winRate)}% win rate · $${Math.round(volume).toLocaleString()} vol`,
+      volume: Number.isFinite(volume) ? volume : 0,
+      winRate: Number.isFinite(winRate) ? Math.round(winRate) : 0,
+      trades: Number.isFinite(trades) ? trades : 0,
+      correctPredictions: Number(row.correctPredictions ?? 0),
     };
   });
 }

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Clock } from 'iconoir-react-native';
 import { StyleSheet, View } from 'react-native';
@@ -10,6 +11,7 @@ import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import { Radius } from '@/design/foundations/radius';
 import type { Market } from '@/features/predict/domain/types';
+import { formatCompact } from '@/shared/utils/format';
 
 export function LiveMarketCard({ market }: { market: Market }) {
   const router = useRouter();
@@ -24,7 +26,16 @@ export function LiveMarketCard({ market }: { market: Market }) {
   return (
     <PressableScale style={styles.card} onPress={() => open()}>
       <View style={styles.top}>
-        <MarketGlyph glyph={market.glyph} accent={market.accent} size={38} />
+        {market.imageUrl ? (
+          <Image
+            source={{ uri: market.imageUrl }}
+            style={styles.thumb}
+            contentFit="cover"
+            transition={200}
+          />
+        ) : (
+          <MarketGlyph glyph={market.glyph} accent={market.accent} size={38} />
+        )}
         <View style={styles.live}>
           <AppText style={styles.liveLabel}>LIVE</AppText>
           {market.liveTimer ? (
@@ -43,9 +54,20 @@ export function LiveMarketCard({ market }: { market: Market }) {
         <AppText style={styles.title} numberOfLines={2}>
           {market.title}
         </AppText>
-        <AppText variant="caption" color="textTertiary">
-          Vol ${(market.volume / 1_000_000).toFixed(1)}M · {market.traders.toLocaleString()} traders
-        </AppText>
+        {market.volume > 0 || market.traders > 0 ? (
+          <AppText variant="caption" color="textTertiary">
+            {[
+              market.volume > 0 ? `Vol $${formatCompact(market.volume)}` : null,
+              market.traders > 0 ? `${market.traders.toLocaleString()} traders` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </AppText>
+        ) : (
+          <AppText variant="caption" color="textTertiary">
+            Closes {market.closes}
+          </AppText>
+        )}
       </View>
 
       <Sparkline
@@ -98,6 +120,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
+  },
+  thumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: palette.surfaceSoft,
   },
   live: {
     flexDirection: 'row',

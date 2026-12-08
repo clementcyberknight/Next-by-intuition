@@ -14,10 +14,10 @@ export type BackendProfile = {
 };
 
 export type BackendProfileVideo = {
-  video: {
+  reel: {
     id: string;
     caption: string;
-    videoUrl: string;
+    videoUrl: string | null;
     thumbnailUrl: string | null;
     viewCount: number;
     likeCount: number;
@@ -152,4 +152,43 @@ export async function fetchCreatorVideos(creatorId: string): Promise<BackendProf
     `/feed?creatorId=${encodeURIComponent(creatorId)}&limit=30`,
   );
   return Array.isArray(res.items) ? res.items : [];
+}
+
+export async function fetchMyLikedVideos(
+  walletAddress: string,
+): Promise<BackendProfileVideo[]> {
+  try {
+    const token = await ensureToken(walletAddress);
+    const res = await apiRequest<{ items?: BackendProfileVideo[] }>('/me/liked?limit=30', {
+      token,
+    });
+    return Array.isArray(res.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export type JupiterProfileStats = {
+  volumeUsd: number;
+  pnlUsd: number;
+};
+
+export async function fetchJupiterProfileStats(
+  ownerPubkey: string,
+): Promise<JupiterProfileStats> {
+  if (!ownerPubkey) return { volumeUsd: 0, pnlUsd: 0 };
+  const raw = await apiRequest<Record<string, unknown>>(
+    `/jupiter/prediction/profiles/${encodeURIComponent(ownerPubkey)}`,
+    { token: null },
+  );
+  const data =
+    typeof raw.data === 'object' && raw.data !== null
+      ? (raw.data as Record<string, unknown>)
+      : raw;
+  const volMicro = Number(data.totalVolumeUsd ?? data.volumeUsd ?? 0);
+  const pnlMicro = Number(data.realizedPnlUsd ?? data.pnlUsd ?? 0);
+  return {
+    volumeUsd: Number.isFinite(volMicro) ? volMicro / 1_000_000 : 0,
+    pnlUsd: Number.isFinite(pnlMicro) ? pnlMicro / 1_000_000 : 0,
+  };
 }

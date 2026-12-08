@@ -59,10 +59,10 @@ const TOPICS: { value: ReelTopic; label: string }[] = [
 ];
 
 const STAGE_LABELS: Record<UploadStage, string> = {
-  authenticating: 'Signing in with Solana wallet…',
-  presigning: 'Preparing secure R2 upload…',
-  uploading: 'Uploading video to Cloudflare R2…',
-  publishing: 'Queueing transcode & publishing reel…',
+  authenticating: 'Signing in…',
+  presigning: 'Preparing upload…',
+  uploading: 'Uploading…',
+  publishing: 'Publishing…',
 };
 
 function formatTimer(seconds: number): string {

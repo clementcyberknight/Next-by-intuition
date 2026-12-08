@@ -5,7 +5,6 @@ export const StorageKeys = {
   activity: 'next.wallet.activity',
   profileName: 'next.profile.name',
   profileHandle: 'next.profile.handle',
-  copiedTraders: 'next.traders.copied',
   hasSeenIntro: 'next.intro.seen',
   usernameChosen: 'next.username.chosen',
   settings: 'next.settings',

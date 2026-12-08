@@ -571,15 +571,17 @@ export function MarketDetailScreen() {
               const yesPrice = outcome.price;
               const noPrice = outcome.noPrice ?? Math.max(0.1, Math.round((100 - yesPrice) * 10) / 10);
               const vol = outcome.volume ?? market.volume;
+              const outcomeThumb = outcome.imageUrl ?? market.imageUrl;
               return (
                 <View key={outcome.id} style={styles.outcomeCard}>
                   <View style={styles.outcomeTop}>
                     <View style={styles.outcomeThumb}>
-                      {market.imageUrl ? (
+                      {outcomeThumb ? (
                         <Image
-                          source={{ uri: market.imageUrl }}
+                          source={{ uri: outcomeThumb }}
                           style={StyleSheet.absoluteFill}
                           contentFit="cover"
+                          transition={200}
                         />
                       ) : (
                         <MarketGlyph glyph={market.glyph} accent={palette.primary} size={40} />

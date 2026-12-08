@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Clock, NavArrowRight } from 'iconoir-react-native';
 import { StyleSheet, View } from 'react-native';
@@ -30,7 +31,16 @@ export function MarketCard({ market }: { market: Market }) {
         style={styles.header}
         accessibilityLabel={`Open ${market.title}`}
       >
-        <MarketGlyph glyph={market.glyph} accent={market.accent} size={38} />
+        {market.imageUrl ? (
+          <Image
+            source={{ uri: market.imageUrl }}
+            style={styles.thumb}
+            contentFit="cover"
+            transition={200}
+          />
+        ) : (
+          <MarketGlyph glyph={market.glyph} accent={market.accent} size={40} />
+        )}
         <View style={styles.headerCopy}>
           <View style={styles.titleRow}>
             <AppText style={styles.title} numberOfLines={2}>
@@ -38,10 +48,14 @@ export function MarketCard({ market }: { market: Market }) {
             </AppText>
           </View>
           <View style={styles.metaRow}>
-            <AppText variant="caption" color="textTertiary">
-              ${formatCompact(market.volume)} Vol.
-            </AppText>
-            <View style={styles.metaDot} />
+            {market.volume > 0 ? (
+              <>
+                <AppText variant="caption" color="textTertiary">
+                  ${formatCompact(market.volume)} Vol.
+                </AppText>
+                <View style={styles.metaDot} />
+              </>
+            ) : null}
             <Clock width={11} height={11} color={palette.textTertiary} strokeWidth={1.8} />
             <AppText variant="caption" color="textTertiary">
               {market.closes}
@@ -53,8 +67,8 @@ export function MarketCard({ market }: { market: Market }) {
 
       {isBinary ? (
         <View style={styles.binaryRow}>
-          {market.outcomes.map((outcome) => {
-            const positive = outcome.id === 'yes' || outcome.id === 'up' || outcome.id === 'spirit';
+          {market.outcomes.map((outcome, index) => {
+            const positive = index === 0;
             return (
               <PressableScale
                 key={outcome.id}
@@ -121,7 +135,9 @@ export function MarketCard({ market }: { market: Market }) {
           </AppText>
         </View>
         <AppText variant="micro" color="textTertiary">
-          {market.traders.toLocaleString()} traders · {market.frequency}
+          {market.traders > 0
+            ? `${market.traders.toLocaleString()} traders · ${market.frequency}`
+            : market.frequency}
         </AppText>
       </View>
     </View>
@@ -141,6 +157,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
+  },
+  thumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: palette.surfaceSoft,
   },
   headerCopy: {
     flex: 1,

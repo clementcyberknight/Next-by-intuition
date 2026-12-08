@@ -29,9 +29,17 @@ import {
 } from '@/features/profile/components/FollowListModal';
 import { ProfileTabs } from '@/features/profile/components/ProfileTabs';
 import {
+  getLikedReelsLocal,
+  getSavedReels,
+  getUploadedReelsLocal,
+  type StoredReelTile,
+} from '@/features/reels/services/reelLibrary';
+import {
   fetchCreatorVideos,
+  fetchMyLikedVideos,
   fetchMyProfile,
   type BackendProfile,
+  type BackendProfileVideo,
 } from '@/services/api/profileApi';
 import { AvatarImages } from '@/shared/data/images';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
@@ -42,9 +50,49 @@ type ProfileTab = 'Videos' | 'Liked' | 'Saved';
 
 type VideoTile = {
   id: string;
-  thumbnail: ImageSource;
+  caption: string;
+  thumbnail: ImageSource | null;
   views: string;
 };
+
+function isRenderableImageUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  return !lower.endsWith('.mp4') && !lower.endsWith('.mov') && !lower.endsWith('.webm');
+}
+
+function backendToTiles(items: BackendProfileVideo[]): VideoTile[] {
+  return items
+    .filter((v) => Boolean(v?.reel?.id))
+    .map((v) => ({
+      id: v.reel.id,
+      caption: v.reel.caption ?? '',
+      thumbnail: isRenderableImageUrl(v.reel.thumbnailUrl)
+        ? { uri: v.reel.thumbnailUrl }
+        : null,
+      views: formatCompact(v.reel.viewCount ?? 0),
+    }));
+}
+
+function storedToTiles(items: StoredReelTile[]): VideoTile[] {
+  return items.map((item) => ({
+    id: item.id,
+    caption: item.caption,
+    thumbnail: isRenderableImageUrl(item.thumbnailUrl) ? { uri: item.thumbnailUrl } : null,
+    views: formatCompact(item.views),
+  }));
+}
+
+function mergeVideoTiles(primary: VideoTile[], secondary: VideoTile[]): VideoTile[] {
+  const seen = new Set<string>();
+  const out: VideoTile[] = [];
+  for (const tile of [...primary, ...secondary]) {
+    if (seen.has(tile.id)) continue;
+    seen.add(tile.id);
+    out.push(tile);
+  }
+  return out;
+}
 
 const PROFILE_TABS: ProfileTab[] = ['Videos', 'Liked', 'Saved'];
 
@@ -54,7 +102,15 @@ export function ProfileScreen() {
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState<ProfileTab>('Videos');
   const [profile, setProfile] = useState<BackendProfile | null>(null);
-  const [myVideos, setMyVideos] = useState<VideoTile[]>([]);
+  const [myVideos, setMyVideos] = useState<VideoTile[]>(() =>
+    storedToTiles(getUploadedReelsLocal()),
+  );
+  const [likedVideos, setLikedVideos] = useState<VideoTile[]>(() =>
+    storedToTiles(getLikedReelsLocal()),
+  );
+  const [savedVideos, setSavedVideos] = useState<VideoTile[]>(() =>
+    storedToTiles(getSavedReels()),
+  );
   const [followModal, setFollowModal] = useState<FollowListTab | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -65,15 +121,18 @@ export function ProfileScreen() {
       .then(async (me) => {
         if (!active) return;
         setProfile(me);
-        const vids = await fetchCreatorVideos(me.id);
+        const [vids, liked] = await Promise.all([
+          fetchCreatorVideos(me.id),
+          fetchMyLikedVideos(address),
+        ]);
         if (!active) return;
         setMyVideos(
-          vids.map((v) => ({
-            id: v.video.id,
-            thumbnail: { uri: v.video.thumbnailUrl ?? v.video.videoUrl },
-            views: formatCompact(v.video.viewCount),
-          })),
+          mergeVideoTiles(backendToTiles(vids), storedToTiles(getUploadedReelsLocal())),
         );
+        setLikedVideos(
+          mergeVideoTiles(backendToTiles(liked), storedToTiles(getLikedReelsLocal())),
+        );
+        setSavedVideos(storedToTiles(getSavedReels()));
       })
       .catch((err: unknown) => {
         console.error('[profile] Failed to load profile:', err);
@@ -136,7 +195,12 @@ export function ProfileScreen() {
 
   const tileWidth = Math.floor((width - 4) / 3);
   const tileHeight = Math.round(tileWidth * 1.42);
-  const videos = activeTab === 'Videos' ? myVideos : [];
+  const videos =
+    activeTab === 'Videos'
+      ? myVideos
+      : activeTab === 'Liked'
+        ? likedVideos
+        : savedVideos;
   const username = profile?.username ?? (address ? `${address.slice(0, 6)}` : 'you');
 
   const handleShare = () => {
@@ -250,29 +314,56 @@ export function ProfileScreen() {
 
         {/* 3-column video grid */}
         <Animated.View style={[styles.videoGrid, gridStyle]}>
-          {videos.map((video) => (
-            <Pressable
-              key={video.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Watch video with ${video.views} views`}
-              onPress={() => router.push('/(app)/(tabs)' as never)}
-              style={({ pressed }) => [
-                styles.videoTile,
-                { width: tileWidth, height: tileHeight },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Image source={video.thumbnail} style={StyleSheet.absoluteFill} contentFit="cover" />
-              <LinearGradient
-                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)']}
-                style={styles.tileScrim}
-              />
-              <View style={styles.viewsRow}>
-                <PlaySolid width={11} height={11} color={palette.white} />
-                <AppText style={styles.viewsText}>{video.views}</AppText>
-              </View>
-            </Pressable>
-          ))}
+          {videos.length === 0 ? (
+            <View style={styles.emptyTab}>
+              <AppText variant="body" color="textSecondary" align="center">
+                {activeTab === 'Videos'
+                  ? 'No uploaded videos yet.'
+                  : activeTab === 'Liked'
+                    ? 'Videos you like will appear here.'
+                    : 'Videos you save will appear here.'}
+              </AppText>
+            </View>
+          ) : (
+            videos.map((video) => (
+              <Pressable
+                key={video.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Watch video with ${video.views} views`}
+                onPress={() => router.push('/(app)/(tabs)' as never)}
+                style={({ pressed }) => [
+                  styles.videoTile,
+                  { width: tileWidth, height: tileHeight },
+                  pressed && styles.pressed,
+                ]}
+              >
+                {video.thumbnail ? (
+                  <Image
+                    source={video.thumbnail}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <View style={styles.videoTileFallback}>
+                    <PlaySolid width={22} height={22} color="rgba(255,255,255,0.65)" />
+                    {video.caption ? (
+                      <AppText style={styles.fallbackCaption} numberOfLines={3}>
+                        {video.caption}
+                      </AppText>
+                    ) : null}
+                  </View>
+                )}
+                <LinearGradient
+                  colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.62)']}
+                  style={styles.tileScrim}
+                />
+                <View style={styles.viewsRow}>
+                  <PlaySolid width={11} height={11} color={palette.white} />
+                  <AppText style={styles.viewsText}>{video.views}</AppText>
+                </View>
+              </Pressable>
+            ))
+          )}
         </Animated.View>
       </ScrollView>
 
@@ -395,6 +486,28 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 2,
     paddingTop: 2,
+  },
+  emptyTab: {
+    width: '100%',
+    paddingVertical: 56,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoTileFallback: {
+    flex: 1,
+    backgroundColor: '#18181C',
+    padding: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  fallbackCaption: {
+    fontFamily: Fonts.medium,
+    fontSize: 11,
+    lineHeight: 15,
+    color: 'rgba(255,255,255,0.75)',
+    textAlign: 'center',
   },
   videoTile: {
     backgroundColor: '#222222',

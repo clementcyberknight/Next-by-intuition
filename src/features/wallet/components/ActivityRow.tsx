@@ -18,7 +18,6 @@ const ICONS: Record<
   { Icon: typeof StatsUpSquare; color: string; background: string }
 > = {
   prediction: { Icon: StatsUpSquare, color: palette.primary, background: palette.primaryMuted },
-  copy: { Icon: Copy, color: palette.blue, background: palette.blueMuted },
   reward: { Icon: Trophy, color: palette.orange, background: palette.orangeMuted },
   withdraw: { Icon: ArrowUpRight, color: palette.red, background: palette.redMuted },
   deposit: { Icon: ArrowDownLeft, color: palette.green, background: palette.greenMuted },

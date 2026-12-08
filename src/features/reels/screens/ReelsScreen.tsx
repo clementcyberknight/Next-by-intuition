@@ -17,6 +17,15 @@ import { ReelCommentsSheet } from '@/features/reels/components/ReelCommentsSheet
 import { ReelSearchSheet } from '@/features/reels/components/ReelSearchSheet';
 import { ReelsHeader } from '@/features/reels/components/ReelsHeader';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
+import {
+  getCachedReels,
+  initReelVideoCache,
+  markReelWatched,
+  mergeFreshReels,
+  prefetchUpcomingReels,
+  saveCachedReels,
+  type ReelFeedTab,
+} from '@/features/reels/services/reelCache';
 import { fetchBackendReelsFeed } from '@/services/api/jupiterApi';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
 
@@ -33,31 +42,65 @@ export function ReelsScreen() {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlashListRef<Reel>>(null);
-  const [tab, setTab] = useState<'Reels' | 'Friends'>('Reels');
+  const [tab, setTab] = useState<ReelFeedTab>('Reels');
   const [searchOpen, setSearchOpen] = useState(false);
   const [commentReel, setCommentReel] = useState<Reel | null>(null);
   const [activeReelId, setActiveReelId] = useState<string | null>(null);
+  const activeReelIdRef = useRef<string | null>(null);
+  const manualRefreshRef = useRef(false);
   const [reloadTick, setReloadTick] = useState(0);
-  const [state, setState] = useState<FeedState>({
-    items: [],
-    loading: true,
-    error: null,
+  const [state, setState] = useState<FeedState>(() => {
+    const cached = getCachedReels('Reels');
+    return {
+      items: cached,
+      loading: cached.length === 0,
+      error: null,
+    };
   });
 
   useEffect(() => {
+    initReelVideoCache();
+  }, []);
+
+  const handleChangeTab = useCallback((nextTab: ReelFeedTab) => {
+    setTab(nextTab);
+    setActiveReelId(null);
+    activeReelIdRef.current = null;
+    manualRefreshRef.current = false;
+    const cached = getCachedReels(nextTab);
+    setState({
+      items: cached,
+      loading: cached.length === 0,
+      error: null,
+    });
+  }, []);
+
+  useEffect(() => {
     let active = true;
+    const isManual = manualRefreshRef.current;
 
     fetchBackendReelsFeed(20, tab === 'Friends')
-      .then((items) => {
+      .then((freshItems) => {
         if (!active) return;
-        setState({ items, loading: false, error: null });
+        manualRefreshRef.current = false;
+        saveCachedReels(tab, freshItems);
+        setState((prev) => ({
+          items: mergeFreshReels(prev.items, freshItems, activeReelIdRef.current, isManual),
+          loading: false,
+          error: null,
+        }));
       })
       .catch((err: unknown) => {
         const message =
           err instanceof Error ? err.message : 'Unable to load video feed.';
         console.error('[reels] Failed to load backend feed:', err);
         if (!active) return;
-        setState((prev) => ({ items: prev.items, loading: false, error: message }));
+        manualRefreshRef.current = false;
+        setState((prev) => ({
+          items: prev.items,
+          loading: false,
+          error: prev.items.length > 0 ? null : message,
+        }));
       });
 
     return () => {
@@ -66,6 +109,7 @@ export function ReelsScreen() {
   }, [reloadTick, tab]);
 
   const loadFeed = useCallback(async () => {
+    manualRefreshRef.current = true;
     setReloadTick((t) => t + 1);
   }, []);
 
@@ -78,6 +122,25 @@ export function ReelsScreen() {
   const handleCloseComments = useCallback(() => setCommentReel(null), []);
 
   const currentActiveId = activeReelId ?? feed[0]?.id ?? null;
+
+  useEffect(() => {
+    activeReelIdRef.current = currentActiveId;
+    if (!currentActiveId) return;
+
+    const activeIdx = feed.findIndex((item) => item.id === currentActiveId);
+    if (activeIdx >= 0) {
+      prefetchUpcomingReels(feed, activeIdx);
+    }
+
+    // Mark reel as watched once the user has watched it for at least 2.5 seconds.
+    const watchTimer = setTimeout(() => {
+      markReelWatched(currentActiveId);
+    }, 2_500);
+
+    return () => {
+      clearTimeout(watchTimer);
+    };
+  }, [currentActiveId, feed]);
 
   const handleViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<Reel>[] }) => {
@@ -185,7 +248,7 @@ export function ReelsScreen() {
 
       <ReelsHeader
         tab={tab}
-        onChangeTab={setTab}
+        onChangeTab={handleChangeTab}
         onOpenSearch={handleOpenSearch}
       />
 

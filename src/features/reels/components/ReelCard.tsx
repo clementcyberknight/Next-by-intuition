@@ -17,7 +17,7 @@ import {
   Plus,
   ShareIos,
 } from 'iconoir-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, Share, StyleSheet, View } from 'react-native';
 
 import { useTabBarHeight } from '@/design/components/AppTabBar';
@@ -26,6 +26,11 @@ import { Avatar } from '@/design/components/Avatar';
 import { palette } from '@/design/foundations/colors';
 import { Fonts } from '@/design/foundations/fonts';
 import type { Reel } from '@/features/reels/domain/reelsTypes';
+import {
+  isReelSaved,
+  setReelLikedLocal,
+  toggleReelSaved,
+} from '@/features/reels/services/reelLibrary';
 import {
   followCreatorApi,
   likeVideoApi,
@@ -56,11 +61,16 @@ export function ReelCard({
 
   const [liked, setLiked] = useState(Boolean(reel.liked));
   const [likeCount, setLikeCount] = useState(reel.likes);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(() => isReelSaved(reel.id));
   const [following, setFollowing] = useState(Boolean(reel.following));
   const [userPaused, setUserPaused] = useState(false);
 
-  const player = useVideoPlayer(reel.videoUrl ?? '', (instance) => {
+  const videoSource = useMemo(
+    () => (reel.videoUrl ? { uri: reel.videoUrl, useCaching: true } : null),
+    [reel.videoUrl],
+  );
+
+  const player = useVideoPlayer(videoSource, (instance) => {
     instance.loop = true;
   });
 
@@ -86,6 +96,7 @@ export function ReelCard({
 
     setLiked(nextLiked);
     setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+    setReelLikedLocal(reel, nextLiked);
 
     const req = nextLiked
       ? likeVideoApi(reel.id, address)
@@ -95,14 +106,16 @@ export function ReelCard({
       .then((res) => {
         setLiked(res.liked);
         setLikeCount(res.likeCount);
+        setReelLikedLocal(reel, res.liked);
       })
       .catch((err: unknown) => {
         console.error('[reel] Like toggle failed, rolling back:', err);
         setLiked(prevLiked);
         setLikeCount(prevCount);
+        setReelLikedLocal(reel, prevLiked);
         showToast(err instanceof Error ? err.message : 'Could not update like');
       });
-  }, [address, likeCount, liked, reel.id, showToast]);
+  }, [address, likeCount, liked, reel, showToast]);
 
   // Optimistic Follow / Unfollow with automatic rollback on failure
   const handleToggleFollow = useCallback(() => {
@@ -217,7 +230,7 @@ export function ReelCard({
           accessibilityLabel="Share this reel"
           onPress={() => {
             void Share.share({
-              message: `${reel.author.name} on Next: ${reel.caption}\n\nCopy the trade on Next.`,
+              message: `${reel.author.name} on Next: ${reel.caption}\n\nTrade this market on Next.`,
             });
           }}
         >
@@ -228,8 +241,9 @@ export function ReelCard({
           label={formatCompact(reel.saves + (saved ? 1 : 0))}
           accessibilityLabel="Save this reel"
           onPress={() => {
-            setSaved((current) => !current);
-            showToast(saved ? 'Removed from saved' : 'Saved to your reels');
+            const nextSaved = toggleReelSaved(reel);
+            setSaved(nextSaved);
+            showToast(nextSaved ? 'Saved to your profile' : 'Removed from saved');
           }}
         >
           {saved ? (

@@ -14,7 +14,7 @@ export class TokenInfoApiError extends Error {
   }
 }
 
-async function tokenInfoRequest<T>(path: string, timeoutMs = 12_000): Promise<T> {
+async function tokenInfoRequest<T>(path: string, timeoutMs = 20_000): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -71,103 +71,191 @@ function resolveColor(symbol: string): string {
   return '#8B9CFF';
 }
 
-type RawMobulaPosition = {
-  asset?: {
-    id?: string;
-    symbol?: string;
-    name?: string;
-    address?: string;
-    contract?: string;
-    market_cap?: number;
-    marketCap?: number;
-    price_change_24h?: number;
-    priceChange24h?: number;
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+type HeliusDasAsset = {
+  id?: string;
+  interface?: string;
+  content?: {
+    metadata?: {
+      name?: string;
+      symbol?: string;
+    };
+    links?: {
+      image?: string;
+    };
   };
-  token?: {
+  token_info?: {
     symbol?: string;
-    name?: string;
-    address?: string;
-    marketCap?: number;
-    priceChange24h?: number;
+    balance?: number;
+    decimals?: number;
+    price_info?: {
+      price_per_token?: number;
+      total_price?: number;
+    };
   };
-  address?: string;
-  symbol?: string;
+};
+
+type HeliusAssetsResponse = {
+  items?: HeliusDasAsset[];
+  nativeBalance?: {
+    lamports?: number;
+    price_per_sol?: number;
+    total_price?: number;
+  };
+};
+
+export type JupiterTokenMeta = {
+  id: string;
   name?: string;
-  balance?: number;
-  amount?: number;
-  price?: number;
-  priceUSD?: number;
-  estimated_balance?: number;
-  valueUSD?: number;
-  change_24h?: number;
-  market_cap?: number;
+  symbol?: string;
+  icon?: string;
+  decimals?: number;
+  mcap?: number;
+  usdPrice?: number;
 };
 
 /**
- * Fetches full Solana wallet token holdings via token-info-api:
- * GET /api/wallet/positions?wallet=...&chains=solana:solana&includeAllBalances=true
+ * Fetches Jupiter token metadata (icons, mcap, symbols) via token-info-api:
+ * GET /api/tokens?mints=...
+ */
+export async function fetchJupiterTokenMetadata(
+  mints: string[],
+): Promise<Record<string, JupiterTokenMeta>> {
+  if (mints.length === 0) return {};
+  const unique = Array.from(new Set(mints)).slice(0, 50);
+  const res = await tokenInfoRequest<JupiterTokenMeta[] | { data?: JupiterTokenMeta[] }>(
+    `/api/tokens?mints=${encodeURIComponent(unique.join(','))}`,
+  );
+  const list = Array.isArray(res) ? res : Array.isArray(res.data) ? res.data : [];
+  const map: Record<string, JupiterTokenMeta> = {};
+  for (const item of list) {
+    if (item && typeof item.id === 'string') {
+      map[item.id] = item;
+    }
+  }
+  return map;
+}
+
+/**
+ * Fetches full Solana wallet token holdings via token-info-api Helius DAS,
+ * enriched with live Jupiter spot prices (/api/price) and real token logos/mcap (/api/tokens).
  */
 export async function fetchWalletTokens(walletAddress: string): Promise<WalletToken[]> {
-  const params = new URLSearchParams({
-    wallet: walletAddress,
-    chains: 'solana:solana',
-    includeAllBalances: 'true',
-  });
-  const payload = await tokenInfoRequest<{
-    data?: RawMobulaPosition[] | { assets?: RawMobulaPosition[]; positions?: RawMobulaPosition[] };
-    positions?: RawMobulaPosition[];
-  }>(`/api/wallet/positions?${params.toString()}`);
+  const payload = await tokenInfoRequest<HeliusAssetsResponse>(
+    `/api/helius/assets/${encodeURIComponent(walletAddress)}?page=1&limit=100`,
+  );
 
-  let list: RawMobulaPosition[] = [];
-  if (Array.isArray(payload.data)) {
-    list = payload.data;
-  } else if (payload.data && Array.isArray(payload.data.positions)) {
-    list = payload.data.positions;
-  } else if (payload.data && Array.isArray(payload.data.assets)) {
-    list = payload.data.assets;
-  } else if (Array.isArray(payload.positions)) {
-    list = payload.positions;
+  const tokens: WalletToken[] = [];
+
+  const native = payload.nativeBalance;
+  const solAmount = (native?.lamports ?? 0) / 1_000_000_000;
+  const solPrice = native?.price_per_sol ?? 0;
+  const solValue = native?.total_price ?? solAmount * solPrice;
+  if (solAmount > 0 || solValue > 0) {
+    tokens.push({
+      id: SOL_MINT,
+      symbol: 'SOL',
+      name: 'Solana',
+      amount: solAmount,
+      price: solPrice,
+      value: solValue,
+      change: 0,
+      color: resolveColor('SOL'),
+      marketCap: 0,
+      timeframe: '24H',
+      glyph: 'sol',
+    });
   }
 
-  return list
-    .map((item, idx): WalletToken => {
-      const meta = item.asset ?? item.token ?? {};
-      const symbol = String(meta.symbol ?? item.symbol ?? 'TOKEN').toUpperCase();
-      const name = String(meta.name ?? item.name ?? symbol);
-      const amount = Number(item.balance ?? item.amount ?? 0);
-      const price = Number(item.price ?? item.priceUSD ?? 0);
-      const value = Number(item.estimated_balance ?? item.valueUSD ?? amount * price);
-      const change = Number(
-        ('price_change_24h' in meta ? meta.price_change_24h : undefined) ??
-          meta.priceChange24h ??
-          item.change_24h ??
-          0,
-      );
-      const marketCap = Number(
-        ('market_cap' in meta ? meta.market_cap : undefined) ??
-          meta.marketCap ??
-          item.market_cap ??
-          0,
-      );
-      const id = String(
-        meta.address ?? ('contract' in meta ? meta.contract : undefined) ?? item.address ?? `${symbol}-${idx}`,
-      );
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const asset = items[idx];
+    const info = asset?.token_info;
+    if (!info) continue;
+    const decimals = info.decimals ?? 0;
+    const rawBalance = info.balance ?? 0;
+    const amount = decimals > 0 ? rawBalance / 10 ** decimals : rawBalance;
+    if (!Number.isFinite(amount) || amount <= 0) continue;
 
-      return {
-        id,
-        symbol,
-        name,
-        amount: Number.isFinite(amount) ? amount : 0,
-        price: Number.isFinite(price) ? price : 0,
-        value: Number.isFinite(value) ? value : 0,
-        change: Number.isFinite(change) ? change : 0,
-        color: resolveColor(symbol),
-        marketCap: Number.isFinite(marketCap) ? marketCap : 0,
-        timeframe: '24H',
-        glyph: resolveGlyph(symbol),
+    const symbol = String(
+      info.symbol ?? asset.content?.metadata?.symbol ?? 'TOKEN',
+    ).toUpperCase();
+    const name = String(asset.content?.metadata?.name ?? symbol);
+    const price = info.price_info?.price_per_token ?? 0;
+    const value = info.price_info?.total_price ?? amount * price;
+    const heliusLogo =
+      typeof asset.content?.links?.image === 'string' && asset.content.links.image.startsWith('http')
+        ? asset.content.links.image
+        : undefined;
+
+    tokens.push({
+      id: String(asset.id ?? `${symbol}-${idx}`),
+      symbol,
+      name,
+      amount,
+      price: Number.isFinite(price) ? price : 0,
+      value: Number.isFinite(value) ? value : 0,
+      change: 0,
+      color: resolveColor(symbol),
+      marketCap: 0,
+      timeframe: '24H',
+      glyph: resolveGlyph(symbol),
+      logoUrl: heliusLogo,
+    });
+  }
+
+  if (tokens.length > 0) {
+    const mints = tokens.map((t) => t.id);
+    const [pricesRes, metaRes] = await Promise.allSettled([
+      fetchTokenSpotPrices(mints),
+      fetchJupiterTokenMetadata(mints),
+    ]);
+
+    const priceMap = pricesRes.status === 'fulfilled' ? pricesRes.value : {};
+    const metaMap = metaRes.status === 'fulfilled' ? metaRes.value : {};
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      const priceEntry = priceMap[token.id];
+      const metaEntry = metaMap[token.id];
+
+      const livePrice =
+        typeof priceEntry?.usdPrice === 'number' && Number.isFinite(priceEntry.usdPrice)
+          ? priceEntry.usdPrice
+          : typeof metaEntry?.usdPrice === 'number' && Number.isFinite(metaEntry.usdPrice)
+            ? metaEntry.usdPrice
+            : token.price;
+
+      const change24h =
+        typeof priceEntry?.priceChange24h === 'number' && Number.isFinite(priceEntry.priceChange24h)
+          ? priceEntry.priceChange24h
+          : token.change;
+
+      const mcap =
+        typeof metaEntry?.mcap === 'number' && Number.isFinite(metaEntry.mcap)
+          ? metaEntry.mcap
+          : token.marketCap;
+
+      const logoUrl =
+        typeof metaEntry?.icon === 'string' && metaEntry.icon.startsWith('http')
+          ? metaEntry.icon
+          : token.logoUrl;
+
+      tokens[i] = {
+        ...token,
+        name: metaEntry?.name || token.name,
+        symbol: metaEntry?.symbol ? metaEntry.symbol.toUpperCase() : token.symbol,
+        price: livePrice,
+        value: token.amount * livePrice,
+        change: change24h,
+        marketCap: mcap,
+        logoUrl,
       };
-    })
-    .filter((t) => t.amount > 0 || t.value > 0);
+    }
+  }
+
+  return tokens.sort((a, b) => b.value - a.value);
 }
 
 /**

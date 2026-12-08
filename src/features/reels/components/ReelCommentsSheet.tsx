@@ -7,18 +7,24 @@ import {
   Send,
   Xmark,
 } from 'iconoir-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
+  type ScrollViewProps,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import {
+  KeyboardChatScrollView,
+  type KeyboardChatScrollViewRef,
+  KeyboardProvider,
+  KeyboardStickyView,
+} from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/design/components/AppText';
@@ -55,8 +61,22 @@ type ReelCommentsSheetProps = {
 
 const commentKeyExtractor = (item: ReelComment) => item.id;
 
+const CommentsScrollComponent = forwardRef<KeyboardChatScrollViewRef, ScrollViewProps>(
+  function CommentsScrollComponent(props, ref) {
+    return (
+      <KeyboardChatScrollView
+        {...props}
+        ref={ref}
+        keyboardLiftBehavior="whenAtEnd"
+      />
+    );
+  },
+);
+
 export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const sheetHeight = Math.round(windowHeight * 0.78);
   const { showToast } = useToast();
   const { address } = useWallet();
 
@@ -452,19 +472,28 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
     );
   };
 
+  const renderScrollComponent = useCallback(
+    (props: ScrollViewProps) => <CommentsScrollComponent {...props} />,
+    [],
+  );
+
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.host}>
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close comments" />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.keyboard}
-        >
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+        <View style={styles.host}>
+          <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close comments" />
           <Animated.View
             style={[
               styles.sheet,
               {
-                paddingBottom: Math.max(insets.bottom, 10),
+                height: sheetHeight,
                 transform: [{ translateY }],
               },
             ]}
@@ -524,8 +553,10 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
                 <FlashList
                   data={visibleThreads}
                   keyExtractor={commentKeyExtractor}
+                  renderScrollComponent={renderScrollComponent}
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode="interactive"
                   contentContainerStyle={styles.listContent}
                   renderItem={({ item }) => (
                   <View style={styles.comment}>
@@ -602,60 +633,68 @@ export function ReelCommentsSheet({ reel, onClose }: ReelCommentsSheetProps) {
               )}
             </View>
 
-            {replyTo ? (
-              <View style={styles.replyingBar}>
-                <AppText variant="caption" color="textTertiary">
-                  Replying to <AppText style={styles.replyingHandle}>@{replyTo.handle}</AppText>
-                </AppText>
+            <KeyboardStickyView
+              offset={{ closed: 0, opened: insets.bottom }}
+              style={[
+                styles.composerContainer,
+                { paddingBottom: Math.max(insets.bottom + 8, 14) },
+              ]}
+            >
+              {replyTo ? (
+                <View style={styles.replyingBar}>
+                  <AppText variant="caption" color="textTertiary">
+                    Replying to <AppText style={styles.replyingHandle}>@{replyTo.handle}</AppText>
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel reply"
+                    onPress={() => setReplyTo(null)}
+                  >
+                    <Xmark width={14} height={14} color={palette.textTertiary} strokeWidth={1.8} />
+                  </Pressable>
+                </View>
+              ) : null}
+
+              <View style={styles.inputRow}>
+                <Avatar source={currentUser.avatar} size={30} />
+                <View
+                  style={[
+                    styles.inputWrap,
+                    hasNewline && styles.inputWrapExpanded,
+                    inputFocused && styles.inputWrapFocused,
+                  ]}
+                >
+                  <TextInput
+                    value={draft}
+                    onChangeText={setDraft}
+                    placeholder={replyTo ? `Reply to @${replyTo.handle}…` : 'Add a comment…'}
+                    placeholderTextColor={palette.textTertiary}
+                    style={[
+                      styles.input,
+                      hasNewline ? styles.inputMultiline : styles.inputSingleLine,
+                    ]}
+                    selectionColor={palette.primary}
+                    returnKeyType="send"
+                    multiline
+                    maxLength={280}
+                    onFocus={() => setInputFocused(true)}
+                    onBlur={() => setInputFocused(false)}
+                  />
+                </View>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Cancel reply"
-                  onPress={() => setReplyTo(null)}
+                  accessibilityLabel="Post comment"
+                  onPress={submit}
+                  disabled={!draft.trim()}
+                  style={[styles.sendButton, !draft.trim() && styles.sendDisabled]}
                 >
-                  <Xmark width={14} height={14} color={palette.textTertiary} strokeWidth={1.8} />
+                  <Send width={17} height={17} color={palette.white} strokeWidth={2} />
                 </Pressable>
               </View>
-            ) : null}
-
-            <View style={styles.inputRow}>
-              <Avatar source={currentUser.avatar} size={30} />
-              <View
-                style={[
-                  styles.inputWrap,
-                  hasNewline && styles.inputWrapExpanded,
-                  inputFocused && styles.inputWrapFocused,
-                ]}
-              >
-                <TextInput
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder={replyTo ? `Reply to @${replyTo.handle}…` : 'Add a comment…'}
-                  placeholderTextColor={palette.textTertiary}
-                  style={[
-                    styles.input,
-                    hasNewline ? styles.inputMultiline : styles.inputSingleLine,
-                  ]}
-                  selectionColor={palette.primary}
-                  returnKeyType="send"
-                  multiline
-                  maxLength={280}
-                  onFocus={() => setInputFocused(true)}
-                  onBlur={() => setInputFocused(false)}
-                />
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Post comment"
-                onPress={submit}
-                disabled={!draft.trim()}
-                style={[styles.sendButton, !draft.trim() && styles.sendDisabled]}
-              >
-                <Send width={17} height={17} color={palette.white} strokeWidth={2} />
-              </Pressable>
-            </View>
+            </KeyboardStickyView>
           </Animated.View>
-        </KeyboardAvoidingView>
-      </View>
+        </View>
+      </KeyboardProvider>
     </Modal>
   );
 }
@@ -673,20 +712,20 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: 'rgba(0,0,0,0.66)',
   },
-  keyboard: {
+  sheet: {
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
-    height: '88%',
-  },
-  sheet: {
-    flex: 1,
     backgroundColor: '#0E0E10',
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.12)',
     paddingTop: 9,
+    overflow: 'hidden',
+  },
+  composerContainer: {
+    backgroundColor: '#0E0E10',
   },
   dragZone: {
     height: 28,

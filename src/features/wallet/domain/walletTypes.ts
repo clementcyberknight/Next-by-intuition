@@ -14,7 +14,7 @@ export type PaperPosition = {
   icon?: 'bitcoin' | 'politics' | 'crypto' | 'sports';
 };
 
-export type ActivityKind = 'prediction' | 'copy' | 'reward' | 'withdraw' | 'deposit';
+export type ActivityKind = 'prediction' | 'reward' | 'withdraw' | 'deposit';
 
 export type WalletActivity = {
   id: string;

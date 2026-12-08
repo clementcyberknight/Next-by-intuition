@@ -33,11 +33,6 @@ type MarketsState = {
 const keyExtractor = (item: Market) => item.id;
 const renderMarketItem = ({ item }: { item: Market }) => <MarketCard market={item} />;
 const ItemSeparator = () => <View style={styles.separator} />;
-const ListFooter = () => (
-  <View style={styles.footer}>
-    <AppText style={styles.footerText}>Odds move. Intuition compounds.</AppText>
-  </View>
-);
 
 export function PredictScreen() {
   const [category, setCategory] = useState<MarketCategory>('Live');
@@ -249,7 +244,6 @@ export function PredictScreen() {
           />
         }
         ListEmptyComponent={emptyComponent}
-        ListFooterComponent={ListFooter}
       />
     </AppScreen>
   );
@@ -366,17 +360,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     alignItems: 'center',
     gap: 8,
-  },
-  footer: {
-    alignItems: 'center',
-    paddingTop: 28,
-    paddingBottom: 8,
-  },
-  footerText: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.2,
-    color: palette.textFaint,
   },
 });

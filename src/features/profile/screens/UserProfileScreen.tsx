@@ -23,6 +23,7 @@ import {
   type FollowListTab,
 } from '@/features/profile/components/FollowListModal';
 import {
+  fetchJupiterProfileStats,
   fetchUserProfileByHandle,
   type BackendProfile,
 } from '@/services/api/profileApi';
@@ -31,7 +32,7 @@ import { AvatarImages } from '@/shared/data/images';
 import { usePullToRefresh } from '@/shared/hooks/usePullToRefresh';
 import { useToast } from '@/shared/providers/ToastProvider';
 import { useWallet } from '@/shared/providers/WalletProvider';
-import { formatCompact } from '@/shared/utils/format';
+import { formatCompact, formatUsd } from '@/shared/utils/format';
 
 export function UserProfileScreen() {
   const router = useRouter();
@@ -49,6 +50,8 @@ export function UserProfileScreen() {
   const [error, setError] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
   const [followerCount, setFollowerCount] = useState(0);
+  const [volUsd, setVolUsd] = useState(0);
+  const [pnlUsd, setPnlUsd] = useState(0);
   const [followModal, setFollowModal] = useState<FollowListTab | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -62,14 +65,28 @@ export function UserProfileScreen() {
         setFollowing(Boolean(view.user.isFollowing));
         setFollowerCount(view.user.followerCount);
         setCreatorVideos(
-          (view.videos?.items ?? []).map((item) => ({
-            id: item.video.id,
-            thumbnail: { uri: item.video.thumbnailUrl ?? item.video.videoUrl },
-            views: formatCompact(item.video.viewCount),
-          })),
+          (view.videos?.items ?? [])
+            .filter((item) => Boolean(item?.reel?.id))
+            .map((item) => ({
+              id: item.reel.id,
+              thumbnail: { uri: item.reel.thumbnailUrl ?? item.reel.videoUrl ?? 'https://placehold.co/360x512' },
+              views: formatCompact(item.reel.viewCount ?? 0),
+            })),
         );
         setLoading(false);
         setError(null);
+
+        if (view.user.walletAddress) {
+          fetchJupiterProfileStats(view.user.walletAddress)
+            .then((stats) => {
+              if (!active) return;
+              setVolUsd(stats.volumeUsd);
+              setPnlUsd(stats.pnlUsd);
+            })
+            .catch(() => {
+              // Wallet may have no Jupiter prediction history yet
+            });
+        }
       })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : 'Unable to load user profile.';
@@ -215,8 +232,22 @@ export function UserProfileScreen() {
               <AppText style={styles.statLabel}>Following</AppText>
             </Pressable>
             <View style={styles.statPair}>
-              <AppText style={styles.statNumber}>{creatorVideos.length}</AppText>
-              <AppText style={styles.statLabel}>Videos</AppText>
+              <AppText style={styles.statNumber}>
+                {formatUsd(volUsd, { compact: true })}
+              </AppText>
+              <AppText style={styles.statLabel}>Vol</AppText>
+            </View>
+            <View style={styles.statPair}>
+              <AppText
+                style={[
+                  styles.statNumber,
+                  { color: pnlUsd >= 0 ? '#27C840' : '#FF4B4B' },
+                ]}
+              >
+                {pnlUsd >= 0 ? '+' : '-'}
+                {formatUsd(Math.abs(pnlUsd), { compact: true })}
+              </AppText>
+              <AppText style={styles.statLabel}>PnL</AppText>
             </View>
           </View>
 

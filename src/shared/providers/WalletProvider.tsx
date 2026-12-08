@@ -23,8 +23,6 @@ import {
   fetchHeliusSolBalance,
   fetchWalletTokens,
 } from '@/services/api/tokenInfoApi';
-import { StorageKeys } from '@/services/storage/keys';
-import { kv } from '@/services/storage/mmkv';
 import {
   ensureWalletOnce,
   getRecoveryPhrase,
@@ -47,24 +45,12 @@ type WalletContextValue = {
   positions: PaperPosition[];
   activities: WalletActivity[];
   summary: PaperSummary;
-  copiedTraders: string[];
   placeLivePrediction: (input: PlacePredictionInput) => Promise<PredictionResult>;
-  toggleCopiedTrader: (traderId: string) => void;
   getRecoveryPhrase: () => Promise<string | null>;
   restoreFromMnemonic: (mnemonic: string) => Promise<void>;
 };
 
 const WalletContext = createContext<WalletContextValue | null>(null);
-
-function readJson<T>(key: string, fallback: T): T {
-  const raw = kv.getString(key);
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
 
 function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -81,9 +67,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [activities, setActivities] = useState<WalletActivity[]>([]);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [copiedTraders, setCopiedTraders] = useState<string[]>(() =>
-    readJson<string[]>(StorageKeys.copiedTraders, []),
-  );
 
   useEffect(() => {
     let active = true;
@@ -104,10 +87,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    kv.set(StorageKeys.copiedTraders, JSON.stringify(copiedTraders));
-  }, [copiedTraders]);
 
   const refreshSolBalance = useCallback(async () => {
     if (!address) return;
@@ -256,14 +235,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     [address, refreshSolBalance, usdcBalance],
   );
 
-  const toggleCopiedTrader = useCallback((traderId: string) => {
-    setCopiedTraders((current) =>
-      current.includes(traderId)
-        ? current.filter((id) => id !== traderId)
-        : [...current, traderId],
-    );
-  }, []);
-
   const restoreFromMnemonic = useCallback(async (mnemonic: string) => {
     const wallet = await restoreWallet(mnemonic);
     setAddress(wallet.address);
@@ -285,9 +256,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       positions,
       activities,
       summary,
-      copiedTraders,
       placeLivePrediction,
-      toggleCopiedTrader,
       getRecoveryPhrase,
       restoreFromMnemonic,
     }),
@@ -304,9 +273,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       positions,
       activities,
       summary,
-      copiedTraders,
       placeLivePrediction,
-      toggleCopiedTrader,
       restoreFromMnemonic,
     ],
   );
